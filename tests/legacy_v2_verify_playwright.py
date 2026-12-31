@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""온닮이 랭크 대전 v2.0 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844)
+"""온닮이 랭크 대전 v2.0 시절 — Playwright 실제 클릭 검증 (기록용 · v3.0 레이아웃에서는 첫 화면 검사가 맞지 않음)
+
+v3.0 레이아웃에서는 첫 화면 3대 액션이 #weekly 밴드로 내려가 이 스크립트의 첫 화면 검사 몇 개가 맞지 않습니다.
+현재 검증 스크립트는 tests/verify_playwright_v3.py (140개 검사)입니다.
 
 실행: python3 tests/verify_playwright.py
 결과: verify/report.json · verify/rb_*.png · verify/v2_home_1280.png · verify/v2_insight_result_1280.png · verify/v2_home_mobile_390.png

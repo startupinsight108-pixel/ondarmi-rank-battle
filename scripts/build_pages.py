@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_PATH = os.path.join(ROOT, "data", "genrank_snapshot.json")
 INS_PATH = os.path.join(ROOT, "data", "insights.json")
 SITE_URL = "https://startupinsight108-pixel.github.io/ondarmi-rank-battle"
-VERSION = "v2.0"
+VERSION = "v3.0"
 GAUGE_MAX = 50.0  # 판도 게이지 눈금 최대(격차율 %)
 
 esc = html.escape
@@ -225,79 +225,106 @@ def build_root(snap: dict, ins: dict) -> str:
     snapshot_json = snapshot_json.replace("</", "<\\/")
 
     desc = (
-        f"매주 월요일 아침, 내 업종·경쟁 브랜드의 AI 추천 판도를 1분 만에 확인하는 판도 점검 도구. "
-        f"GenRank.com 측정 주 {week} 실데이터로 {len(cats)}개 업종의 1·2위 격차, 독주·경합·혼전 판정, "
-        f"전주 대비 이변 TOP 5, 상위 3개 점유율, 추격 난이도를 자동 계산하고 5라운드 판도 대결로 익힙니다. 출처: GenRank.com."
+        f"오늘 날씨(Open-Meteo 실시간) × GenRank.com AI 추천 랭킹으로 30초 만에 3단계 코스를 짜 주는 플래너. "
+        f"기온·강수확률로 비·눈/한파/무더위/쾌적 야외 모드를 판정해 측정 주 {week} 실제 20개 업종의 1~3위 브랜드로 "
+        f"코스를 만들고, .ics 캘린더 저장·네이버지도/카카오맵 링크·1080×1080 공유 카드 PNG까지 바로 내려받습니다. 출처: GenRank.com."
     )
     ld = {
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "온닮이 랭크 대전",
-        "alternateName": "Ondarmi Rank Battle",
+        "alternateName": "Ondarmi Rank Battle — 오늘 날씨 × AI 추천 코스 플래너",
         "url": SITE_URL + "/",
         "description": desc,
         "inLanguage": "ko",
-        "applicationCategory": "BusinessApplication, GameApplication",
+        "applicationCategory": "LifestyleApplication, TravelApplication, GameApplication",
         "operatingSystem": "웹 브라우저",
         "image": SITE_URL + "/assets/og/og-cover.png",
         "author": {"@type": "Person", "name": "존킴(Johnkim)"},
-        "isBasedOn": {"@type": "Dataset", "name": "GenRank.com API v2 주간 랭킹", "url": "https://www.genrank.com"},
+        "isBasedOn": [
+            {"@type": "Dataset", "name": "GenRank.com API v2 주간 랭킹", "url": "https://www.genrank.com"},
+            {"@type": "Dataset", "name": "Open-Meteo 날씨 예보 API", "url": "https://open-meteo.com"},
+        ],
     }
     extra = f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>'
 
     page = head(
-        f"온닮이 랭크 대전 v2.0 — GenRank.com AI 추천 판도 이변 탐지기 · 1분 브리핑",
+        f"온닮이 랭크 대전 v3.0 — 오늘 날씨 × AI 추천 코스 플래너 (GenRank.com × Open-Meteo)",
         desc,
         SITE_URL + "/",
         extra,
     )
     page += f"""
 <body class="page-root">
-<a class="skip-link" href="#rankings">이번 주 GenRank 판도로 건너뛰기</a>
+<a class="skip-link" href="#planner">오늘 날씨 코스 플래너로 건너뛰기</a>
 {topbar("", week)}
+<nav class="subnav" aria-label="화면 이동">
+  <a href="#planner" data-goto="planner" class="is-on">오늘 코스 플래너</a>
+  <a href="#weekly" data-goto="weekly">이번 주 판도</a>
+  <a href="#movers" data-goto="movers">이변 TOP</a>
+  <a href="#landscape" data-goto="landscape">판도 지도</a>
+  <a href="#courses" data-goto="courses">코스 보관함</a>
+  <a href="#bookmarks" data-goto="bookmarks">내 북마크</a>
+</nav>
 
 <main id="main">
-  <!-- ① 첫 화면: 타깃·순간 고정 + 3대 즉시 액션 -->
-  <section id="screen-title" class="screen title-screen" aria-labelledby="gameTitle">
-    <div class="title-hero">
-      <div class="title-copy">
-        <p class="kicker">매주 월요일 아침 · 소상공인·마케터 1분 판도 점검 · 측정 주 {esc(week)}</p>
+  <!-- ① v3.0 첫 화면: 오늘 날씨 × AI 추천 코스 플래너 (히어로·1순위 플로우) -->
+  <section id="screen-title" class="screen planner-screen" aria-labelledby="gameTitle">
+    <div class="planner-hero" id="planner">
+      <div class="planner-copy">
+        <p class="kicker">오늘 날씨 × AI 추천 코스 · Open-Meteo × GenRank.com · 측정 주 {esc(week)}</p>
         <h1 id="gameTitle"><span class="t-main">온닮이</span><span class="t-sub">랭크 대전</span><span class="t-ver">{VERSION}</span></h1>
-        <p class="target-line">월요일 오전, <b>내 업종·경쟁 브랜드의 AI 추천 판도</b>를 1분 만에 확인하고 이번 주 홍보 전략을 잡는 <b>소상공인·마케터</b>를 위한 도구입니다.</p>
-        <div class="quick-actions" role="group" aria-label="바로 시작 — 3대 즉시 액션">
-          <button class="qa qa-brief" id="btnBrief" type="button">
-            <span class="qa-no" aria-hidden="true">①</span>
-            <span class="qa-txt"><span class="qa-name">내 업종 1분 판도 보기</span><span class="qa-desc">업종 고르기 → 1·2위 격차 · 독주 지수 · 이변 + 복사용 브리핑</span></span>
-          </button>
-          <a class="qa qa-movers" id="lnkMovers" href="#movers">
-            <span class="qa-no" aria-hidden="true">②</span>
-            <span class="qa-txt"><span class="qa-name">이번 주 AI 이변 TOP</span><span class="qa-desc">지난주 대비 급상승 ▲ · 급하락 ▼ 5곳</span></span>
-          </a>
-          <button class="qa qa-battle" id="btnBattle" type="button">
-            <span class="qa-no" aria-hidden="true">③</span>
-            <span class="qa-txt"><span class="qa-name">5라운드 판도 대결</span><span class="qa-desc">실제 점수 카드로 판도를 익히고, 결과에서 바로 북마크·브리핑</span></span>
-          </button>
-        </div>
-        <div class="load-state" id="loadState" role="status" aria-live="polite">
-          <span class="spinner" aria-hidden="true"></span>
-          <span id="loadMsg">잠시만요, 측정 데이터를 불러오고 있어요…</span>
-          <button class="btn btn-sm" id="btnRetryLoad" type="button" hidden>다시 시도</button>
-        </div>
-        <div class="my-bar" aria-label="내 점검 현황">
-          <a class="my-chip" href="#bookmarks"><span class="my-chip-k">내 브랜드 북마크</span> <b id="myBookmarkCount">0</b><span class="my-chip-u">곳</span></a>
-          <a class="my-chip" href="#stamp"><span class="my-chip-k">주간 점검</span> <b id="myStampShort">이번 주 –</b></a>
-          <button class="link-btn" id="btnDuelPick" type="button">도전! 카테고리 선택전 (5문제)</button>
-        </div>
-        <p class="title-foot" id="titleFoot">데이터 출처: GenRank.com · 데이터 기준일 {esc(fdate)} · 측정 주 {esc(week)} (방법론 v{esc(str(meth))}) · 브랜드 카드 {card_count}장 · <a href="#rankings">이번 주 판도 20개 업종 보기</a></p>
+        <p class="planner-tagline">오늘 날씨 × AI 추천 코스 플래너</p>
+        <p class="target-line">비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 <b>연인·친구와 어디 가서 뭘 먹고 볼지</b> 30초 만에 정하고 <b>단톡방에 공유</b>하려는 2030을 위한 플래너입니다.</p>
+        <ol class="planner-steps" aria-label="30초 코스 흐름">
+          <li>지역·날짜·동행 고르기</li>
+          <li>오늘 날씨에 맞는 3단계 코스 받기</li>
+          <li>.ics 캘린더 · 지도 링크 · 공유 카드 PNG</li>
+        </ol>
       </div>
-      <div class="title-art" aria-hidden="true">
-        <figure class="art-rival"><img src="assets/chars/h006.webp" alt="" width="480" height="623" decoding="async"></figure>
-        <figure class="art-hero"><img src="assets/chars/h001.webp" alt="" width="480" height="623" decoding="async"></figure>
-        <span class="art-ring"></span>
-        <span class="art-seal">對戰</span>
+      <div class="planner-panel" aria-label="오늘의 코스 조건">
+        <div class="weather-card" id="weatherCard" data-state="loading">
+          <div class="wc-top">
+            <span class="wc-kicker">오늘 날씨 · Open-Meteo</span>
+            <span class="wc-mode" id="wcMode">날씨 불러오는 중…</span>
+          </div>
+          <div class="wc-main">
+            <span class="wc-temp" id="wcTemp">–°</span>
+            <span class="wc-info">
+              <span class="wc-line1"><b class="wc-city" id="wcCity">서울</b> · <span id="wcCond">오늘 날씨를 불러오고 있어요…</span></span>
+              <span class="wc-range" id="wcRange"></span>
+            </span>
+          </div>
+          <p class="wc-why" id="wcWhy">날씨를 불러오는 대로 오늘 날씨에 맞는 3단계 코스를 만들어 드려요.</p>
+          <p class="wc-note" id="wcNote" hidden></p>
+          <div class="wc-state" id="weatherState" role="status" aria-live="polite"></div>
+        </div>
+        <div class="p-row p-region">
+          <span class="p-label" id="lblCity">지역</span>
+          <div class="chips chips-scroll" id="cityChips" role="group" aria-labelledby="lblCity"></div>
+        </div>
+        <div class="p-row">
+          <span class="p-label" id="lblDate">날짜</span>
+          <div class="chips" id="dateChips" role="group" aria-labelledby="lblDate"></div>
+        </div>
+        <div class="p-row">
+          <span class="p-label" id="lblSlot">일정</span>
+          <div class="chips" id="slotChips" role="group" aria-labelledby="lblSlot"></div>
+        </div>
+        <div class="p-row">
+          <span class="p-label" id="lblComp">동행</span>
+          <div class="chips" id="compChips" role="group" aria-labelledby="lblComp"></div>
+        </div>
+        <div class="p-cta">
+          <button class="btn btn-primary btn-course" id="btnMakeCourse" type="button" disabled>30초 코스 만들기</button>
+          <span class="p-cta-note" id="ctaNote">날씨를 불러오는 중이에요… 잠시만요.</span>
+        </div>
       </div>
     </div>
   </section>
+
+  <!-- ①-b v3.0 오늘의 AI 추천 코스 결과 -->
+  <section id="screen-course" class="screen course-screen" hidden aria-label="오늘의 AI 추천 코스"></section>
 
   <!-- ② 5라운드 대장전 -->
   <section id="screen-battle" class="screen battle-screen" hidden aria-label="5라운드 판도 대결">
@@ -325,7 +352,7 @@ def build_root(snap: dict, ins: dict) -> str:
   <!-- 정적 SEO: JS 없이도 읽히는 이번 주 판도 두루마리 -->
   <section id="rankings" class="rankings" aria-labelledby="rankingsTitle">
     <div class="rankings-inner">
-      <header class="rankings-head">
+      <header class="rankings-head" id="weekly">
         <p class="rankings-kicker">GENRANK.COM WEEKLY RANKINGS · {esc(week)} 주 · 1분 판도 브리핑</p>
         <h2 id="rankingsTitle">이번 주 AI 추천 판도 <span>20개 업종 · 측정 주 {esc(week)}</span></h2>
         <p class="rankings-desc">이 두루마리 하나로 이번 주 홍보 전략의 근거를 잡습니다. GenRank.com API v2 실응답의 점수·순위·지난주 순위만으로 ① 전주 대비 이변 ② 독주·경합·혼전 판정 ③ 상위 3개 점유율 ④ 추격 난이도를 자동 계산했습니다. 지어낸 수치는 없습니다.</p>
@@ -333,6 +360,31 @@ def build_root(snap: dict, ins: dict) -> str:
 {headlines}
         </ul>
         <p class="rankings-meta">측정 주 {esc(week)} (이전 주 {esc(prev)}) · 방법론 v{esc(str(meth))} · 데이터 기준일 {esc(fdate)} · 업종 {len(cats)}개 · 브랜드 {brand_count}곳 · 카드 {card_count}장 · 판정 분포 독주 {o["regime_counts"]["독주"]} · 경합 {o["regime_counts"]["경합"]} · 혼전 {o["regime_counts"]["혼전"]} (평균 격차율 {o["avg_gap_pct"]:.1f}%)</p>
+        <div class="quick-actions" role="group" aria-label="이번 주 판도 도구 — 3대 즉시 액션">
+          <button class="qa qa-brief" id="btnBrief" type="button">
+            <span class="qa-no" aria-hidden="true">①</span>
+            <span class="qa-txt"><span class="qa-name">내 업종 1분 판도 보기</span><span class="qa-desc">업종 고르기 → 1·2위 격차 · 독주 지수 · 이변 + 복사용 브리핑</span></span>
+          </button>
+          <a class="qa qa-movers" id="lnkMovers" href="#movers">
+            <span class="qa-no" aria-hidden="true">②</span>
+            <span class="qa-txt"><span class="qa-name">이번 주 AI 이변 TOP</span><span class="qa-desc">지난주 대비 급상승 ▲ · 급하락 ▼ 5곳</span></span>
+          </a>
+          <button class="qa qa-battle" id="btnBattle" type="button">
+            <span class="qa-no" aria-hidden="true">③</span>
+            <span class="qa-txt"><span class="qa-name">5라운드 판도 대결</span><span class="qa-desc">실제 점수 카드로 판도를 익히고, 결과에서 바로 북마크·브리핑</span></span>
+          </button>
+        </div>
+        <div class="load-state" id="loadState" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="loadMsg">잠시만요, 측정 데이터를 불러오고 있어요…</span>
+          <button class="btn btn-sm" id="btnRetryLoad" type="button" hidden>다시 시도</button>
+        </div>
+        <div class="my-bar" aria-label="내 점검 현황">
+          <a class="my-chip" href="#bookmarks"><span class="my-chip-k">내 브랜드 북마크</span> <b id="myBookmarkCount">0</b><span class="my-chip-u">곳</span></a>
+          <a class="my-chip" href="#stamp"><span class="my-chip-k">주간 점검</span> <b id="myStampShort">이번 주 –</b></a>
+          <button class="link-btn" id="btnDuelPick" type="button">도전! 카테고리 선택전 (5문제)</button>
+        </div>
+        <p class="title-foot" id="titleFoot">데이터 출처: GenRank.com · 데이터 기준일 {esc(fdate)} · 측정 주 {esc(week)} (방법론 v{esc(str(meth))}) · 브랜드 카드 {card_count}장 · <a href="#industries">이번 주 판도 20개 업종 보기</a></p>
       </header>
 
       <!-- A. 이번 주 AI 이변 TOP -->
@@ -342,6 +394,15 @@ def build_root(snap: dict, ins: dict) -> str:
 {movers_html}
         </div>
         <p class="scroll-note">기준: 상위 15개에 든 브랜드의 지난주 순위(<code>previous_rank</code>)와 이번 주 순위(<code>rank</code>) 차이입니다. 상위 15개 밖으로 빠진 브랜드는 이 데이터에 없어 하락은 상위 15개 안에서 관측된 변동만 셉니다. 편의점 업종은 지난주 순위가 없어(이번 주 첫 측정) 변동에서 제외했습니다. 이번 주 전체 변동: 상승 {o["counts"]["up"]}곳 · 하락 {o["counts"]["down"]}곳 · 변동 없음 {o["counts"]["same"]}곳 · 신규 진입 {o["counts"]["new"]}곳. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
+      </section>
+
+      <!-- A-2. v3.0 내가 만든 코스 보관함 (localStorage · JS가 채움) -->
+      <section id="courses" class="scroll-sec panel-courses" aria-labelledby="coursesTitle">
+        <h3 id="coursesTitle" class="scroll-h">내가 만든 코스 보관함 <span>이 브라우저에 저장 · 눌러서 다시 열기</span></h3>
+        <div id="courseArchive" class="archive-list" aria-live="polite">
+          <p class="archive-empty">아직 만든 코스가 없어요. 위 <b>30초 코스 만들기</b>를 누르면 날씨·날짜·동행별로 만든 코스가 여기에 쌓이고, 날씨가 바뀐 뒤에도 다시 열어볼 수 있습니다.</p>
+        </div>
+        <p class="scroll-note">코스 보관함은 이 브라우저(localStorage)에만 최근 12개까지 저장됩니다. 각 코스의 점수·순위는 만든 날의 GenRank.com 측정 주 {esc(week)} 값 그대로입니다.</p>
       </section>
 
       <!-- B. 독주 vs 춘추전국 판도 지도 -->
@@ -391,6 +452,7 @@ def build_root(snap: dict, ins: dict) -> str:
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script id="genrank-static" type="application/json">{snapshot_json}</script>
 <script src="assets/js/game.js" defer></script>
+<script src="assets/js/planner.js" defer></script>
 </body>
 </html>
 """
@@ -744,7 +806,7 @@ def main() -> None:
             "  X-Content-Type-Options: nosniff\n"
             "  Referrer-Policy: strict-origin-when-cross-origin\n"
             "  X-Frame-Options: SAMEORIGIN\n"
-            "  Permissions-Policy: geolocation=(), microphone=(), camera=()\n"
+            "  Permissions-Policy: geolocation=(self), microphone=(), camera=()\n"
             "\n"
             "/data/*\n"
             "  Cache-Control: public, max-age=300\n"

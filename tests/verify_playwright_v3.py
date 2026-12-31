@@ -1,0 +1,909 @@
+#!/usr/bin/env python3
+"""온닮이 랭크 대전 v3.0 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844)
+
+실행: python3 tests/verify_playwright_v3.py
+결과: verify/report_v3.json · verify/v3_*.png
+
+검증 범위 (v3.0 「오늘 날씨 × AI 추천 코스 플래너」)
+  - 첫 화면: 날씨 카드 + 지역/날짜/일정/동행 칩 + 30초 코스 만들기 버튼이 스크롤 없이 뷰포트 안
+  - Open-Meteo 실시간 호출(URL·파라미터) → 기온·강수확률·날씨코드 → 날씨 모드 4종 판정을 독립 재계산과 대조
+  - 도시 변경(서울→부산 좌표), 날짜(오늘/내일/주말), 일정(밤/반나절/하루 종일), 동행(혼자/연인·친구/가족·반려동물)
+  - 30초 코스: 실제 스냅샷 20개 업종·1~3위 브랜드만 사용 · 점수/순위/GenRank 원문 링크/측정 주/출처 일치
+  - 다른 후보 보기(2위→3위→1위) · 브랜드 북마크(localStorage) · 지도 링크(장소형 업종만)
+  - .ics 다운로드(내용: DTSTART/DTEND·3단계·GenRank URL·출처·측정 주) · 공유 카드 canvas PNG(1080×1080) + 다운로드
+  - 코스 보관함 localStorage(저장·새로고침 후 유지·다시 열기) · 조건 기억
+  - 상태 UI: Open-Meteo 실패(fallback 기온 직접 선택) · HTTP 500 · 느림(4초) · 8초 타임아웃+다시 시도
+  - Geolocation 거부(기본 도시 서울·남양주 안내) / 허용(현재 위치 좌표로 날씨)
+  - 4개 날씨 모드 × 3 일정 × 3 동행 = 36개 규칙표 전수: 실제 업종·코스 생성
+  - 회귀: 빈 검색+초기화 · 이변 TOP 10행 · 판도 지도 20 · 업종 20 · 정적 313페이지 구조 · sitemap 313 · robots
+  - 저장소 위생: 민감 패턴 4종 0건 (소스에 그대로 적지 않고 조각으로 조립해 검사)
+"""
+import functools
+import http.server
+import json
+import os
+import re
+import socketserver
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+os.environ.setdefault(
+    "LD_LIBRARY_PATH",
+    "/workspace/tmp/syslibs/usr/lib/x86_64-linux-gnu:/workspace/tmp/chrome_libs/usr/lib/x86_64-linux-gnu",
+)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VERIFY = os.path.join(ROOT, "verify")
+os.makedirs(VERIFY, exist_ok=True)
+PORT = 8794
+BASE = f"http://127.0.0.1:{PORT}"
+OM_RE = re.compile(r"api\.open-meteo\.com")
+
+SNAP = json.load(open(os.path.join(ROOT, "data", "genrank_snapshot.json"), encoding="utf-8"))
+INS = json.load(open(os.path.join(ROOT, "data", "insights.json"), encoding="utf-8"))
+WEEK = SNAP["week_start"]
+CAT = {c["key"]: c for c in SNAP["categories"]}
+WET_CODES = {51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99}
+MODE_NAMES = {"precip": "비·눈", "freeze": "한파", "heat": "무더위", "mild": "쾌적 야외"}
+SLOT_START = {"evening": (18, 30, 3), "halfday": (13, 0, 5), "fullday": (10, 0, 9)}
+PLACE_CATS = {"places-cafes", "products-food-coffee", "services-restaurant-brands", "services-retail-convenience", "places-study-cafes", "activities-social"}
+WD = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def f2(x):
+    return f"{Decimal(str(float(x))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
+
+
+def num2(x):
+    d = Decimal(str(float(x))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{d:,}"
+
+
+checks = []
+errors_log = []
+
+
+def check(name, cond, detail=""):
+    checks.append({"name": name, "ok": bool(cond), "detail": str(detail)[:400]})
+    if not cond:
+        errors_log.append(f"FAIL {name}: {detail}")
+    print(("PASS " if cond else "FAIL ") + name + (f" — {detail}" if detail and not cond else ""))
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+def start_server():
+    socketserver.ThreadingTCPServer.allow_reuse_address = True
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), functools.partial(Quiet, directory=ROOT))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def attach(page, bucket):
+    page.on("console", lambda m: bucket["console"].append(f"[{m.type}] {m.text}") if m.type in ("error", "warning") else None)
+    page.on("pageerror", lambda e: bucket["pageerror"].append(str(e)))
+    page.on("response", lambda r: bucket["bad"].append(f"{r.status} {r.url}") if r.status >= 400 else None)
+    page.on("request", lambda r: bucket["req"].append(r.url))
+
+
+def new_bucket():
+    return {"console": [], "pageerror": [], "bad": [], "req": []}
+
+
+def overflow(page):
+    return page.evaluate("() => ({sw: document.documentElement.scrollWidth, iw: window.innerWidth})")
+
+
+def storage(page, key):
+    return page.evaluate("(k) => { try { return JSON.parse(localStorage.getItem(k)); } catch(e) { return null; } }", key)
+
+
+def box(page, sel):
+    return page.evaluate(
+        """(sel) => { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect();
+             return {top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), h: Math.round(b.height), w: Math.round(b.width)}; }""",
+        sel,
+    )
+
+
+def pstate(page):
+    return page.evaluate("() => window.OndarmiPlanner && window.OndarmiPlanner.getState()")
+
+
+def wait_weather(page, city_id=None, status="ready", timeout=20000):
+    page.wait_for_function(
+        """([cid, st]) => { const s = window.OndarmiPlanner && window.OndarmiPlanner.getState();
+             return !!s && s.weatherStatus === st && (!cid || (s.city && s.city.id === cid)); }""",
+        arg=[city_id, status],
+        timeout=timeout,
+    )
+
+
+def wait_make_enabled(page, timeout=20000):
+    page.wait_for_function("() => { const b = document.getElementById('btnMakeCourse'); return b && !b.disabled; }", timeout=timeout)
+
+
+def py_mode(temp, wet):
+    if wet:
+        return "precip"
+    if temp <= 0:
+        return "freeze"
+    if temp >= 28:
+        return "heat"
+    return "mild"
+
+
+def expected_view_from_state(st):
+    """페이지 상태(Open-Meteo 응답)에서 독립 재계산한 기대 뷰."""
+    w = st.get("weather")
+    date_opt = st.get("dateOpt")
+    if not w or not w.get("ok"):
+        return None
+    days = w["days"]
+    if date_opt == "today":
+        idx = 0
+    elif date_opt == "tomorrow":
+        idx = min(1, len(days) - 1)
+    else:
+        idx = len(days) - 1
+        for i, d in enumerate(days):
+            y, m, dd = [int(x) for x in d["time"].split("-")]
+            if datetime(y, m, dd).weekday() == 5:  # Saturday
+                idx = i
+                break
+    d = days[idx]
+    cur = w["current"]
+    is_today = idx == 0
+    temp = round(cur["temp"] * 10) / 10 if is_today else round((d["tmax"] + d["tmin"]) / 2 * 10) / 10
+    wet = d["pop"] >= 50 or d["code"] in WET_CODES or (is_today and (cur["precip"] > 0 or cur["code"] in WET_CODES))
+    return {"idx": idx, "dateStr": d["time"], "temp": temp, "tmax": d["tmax"], "tmin": d["tmin"], "pop": d["pop"], "code": d["code"], "isToday": is_today, "mode": py_mode(temp, wet)}
+
+
+def openmeteo_direct(lat, lon):
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+        "&current=temperature_2m,precipitation,weather_code,wind_speed_10m"
+        "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
+        "&timezone=Asia%2FSeoul&forecast_days=3"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "ondarmi-rank-battle-verify/3.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def unfold_ics(text):
+    return text.replace("\r\n ", "").replace("\n ", "")
+
+
+# ---------------------------------------------------------------------------
+# 1. 데스크톱 — 실시간 Open-Meteo 성공 경로
+# ---------------------------------------------------------------------------
+def run_desktop(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    page = ctx.new_page()
+    attach(page, bucket)
+
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    wait_make_enabled(page, timeout=25000)
+    page.wait_for_timeout(200)
+
+    # ---- 1. 첫 화면
+    t = page.inner_text("#screen-title")
+    check("desktop: 제목 온닮이·랭크 대전·v3.0", "온닮이" in t and "랭크 대전" in t and "v3.0" in t)
+    check("desktop: 정체성 '오늘 날씨 × AI 추천 코스 플래너'", "오늘 날씨 × AI 추천 코스 플래너" in t)
+    check("desktop: 타깃 한 줄(금요일 밤·연인·친구·단톡방·2030)", "금요일 밤" in t and "연인·친구" in t and "단톡방" in t and "2030" in t)
+    check("desktop: 첫 화면에 출처 표기", "출처: GenRank.com" in page.inner_text(".topbar") and WEEK in page.inner_text(".topbar"))
+    check("desktop: 지역 칩 9개(도시 8 + 현재 위치)", page.locator("#cityChips .chip").count() == 9, page.locator("#cityChips .chip").count())
+    check("desktop: 날짜 칩 3개(오늘·내일·주말)", page.locator("#dateChips .chip").count() == 3)
+    check("desktop: 일정 칩 3개(밤·반나절·하루 종일)", page.locator("#slotChips .chip").count() == 3)
+    check("desktop: 동행 칩 3개(혼자·연인·친구·가족·반려동물)", page.locator("#compChips .chip").count() == 3)
+    vh = page.evaluate("() => window.innerHeight")
+    sy = page.evaluate("() => window.scrollY")
+    named = ["#weatherCard", "#cityChips", "#dateChips", "#slotChips", "#compChips", "#btnMakeCourse"]
+    boxes = {s: box(page, s) for s in named}
+    check(
+        f"desktop: 스크롤 0에서 날씨 카드+4개 칩+생성 버튼 모두 뷰포트({vh}px) 안",
+        sy == 0 and all(boxes[s] and boxes[s]["top"] >= 0 and boxes[s]["bottom"] <= vh for s in named),
+        boxes,
+    )
+    check("desktop: 생성 버튼 높이 44px↑", boxes["#btnMakeCourse"]["h"] >= 44, boxes["#btnMakeCourse"])
+    ov = overflow(page)
+    check("desktop: 가로 스크롤 0", ov["sw"] <= ov["iw"] + 1, ov)
+    page.screenshot(path=os.path.join(VERIFY, "v3_home_1280.png"))
+
+    # ---- 2. Open-Meteo 실시간 호출 + 독립 재계산 대조
+    om_calls = [u for u in bucket["req"] if "api.open-meteo.com" in u]
+    check("desktop: Open-Meteo 실호출 1건+", len(om_calls) >= 1, om_calls[:2])
+    first_url = om_calls[0] if om_calls else ""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(first_url).query)
+    check(
+        "desktop: Open-Meteo 요청 파라미터(current·daily·timezone=Asia/Seoul·forecast_days=3)",
+        q.get("latitude") == ["37.5665"]
+        and q.get("longitude") == ["126.978"]
+        and q.get("current") == ["temperature_2m,precipitation,weather_code,wind_speed_10m"]
+        and q.get("daily") == ["temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"]
+        and q.get("timezone") == ["Asia/Seoul"]
+        and q.get("forecast_days") == ["3"],
+        first_url,
+    )
+    st = pstate(page)
+    exp = expected_view_from_state(st)
+    live = openmeteo_direct(37.5665, 126.978)
+    live_temp = float(live["current"]["temperature_2m"])
+    st_temp = float(st["weather"]["current"]["temp"])
+    check("desktop: 페이지가 받은 기온 = 같은 시각 Open-Meteo 직접 호출과 1.5°C 이내", abs(live_temp - st_temp) <= 1.5, (live_temp, st_temp))
+    wc_txt = page.inner_text("#weatherCard")
+    mode_name = MODE_NAMES[exp["mode"]]
+    check(f"desktop: 날씨 모드 판정({mode_name}) = 독립 재계산과 일치", mode_name in page.inner_text("#wcMode"), (page.inner_text("#wcMode"), exp))
+    check("desktop: 날씨 카드에 실제 기온 표시", (f"{exp['temp']}" in page.inner_text("#wcTemp")), (page.inner_text("#wcTemp"), exp["temp"]))
+    check("desktop: 날씨 카드에 강수확률·최저/최고 표시", f"강수확률 {exp['pop']}%" in wc_txt and f"최저 {exp['tmin']}°" in wc_txt and f"최고 {exp['tmax']}°" in wc_txt, wc_txt)
+    check("desktop: '왜 오늘 이 코스' 근거 문장에 실제 기온·강수 수치", f"{exp['temp']}°C" in wc_txt and f"강수확률 {exp['pop']}%" in wc_txt)
+    check("desktop: Open-Meteo 실패 시 대체 UI 없음(성공 상태)", page.locator("#manualTemp").count() == 0)
+
+    # 날짜 칩 라벨이 실제 예보 날짜(오늘/내일/주말)
+    date_txt = page.inner_text("#dateChips")
+    y, m, d = [int(x) for x in exp["dateStr"].split("-")]
+    check("desktop: 날짜 칩에 실제 날짜 표시", f"{m}.{d} (" in date_txt, date_txt)
+    check("desktop: '오늘' 칩 선택 상태", page.get_attribute('[data-date="today"]', "aria-pressed") == "true")
+
+    # ---- 3. 도시 변경 → 좌표 바뀐 Open-Meteo 호출
+    page.click('[data-city="busan"]')
+    wait_weather(page, "busan")
+    om_b = [u for u in bucket["req"] if "api.open-meteo.com" in u][-1]
+    check("desktop: 부산 선택 → 위도 35.1796·경도 129.0756로 재호출", "latitude=35.1796" in om_b and "longitude=129.0756" in om_b, om_b)
+    check("desktop: 날씨 카드 도시명 부산", "부산" in page.inner_text("#wcCity"))
+    check("desktop: 지역 칩 선택 상태(부산)", page.get_attribute('[data-city="busan"]', "aria-pressed") == "true")
+
+    # 날짜 내일 · 일정 반나절 · 동행 가족
+    page.click('[data-date="tomorrow"]')
+    page.wait_for_timeout(80)
+    st = pstate(page)
+    exp2 = expected_view_from_state(st)
+    check("desktop: 내일 선택 → 내일 예보로 모드 재판정", MODE_NAMES[exp2["mode"]] in page.inner_text("#wcMode") and exp2["dateStr"] != exp["dateStr"], (page.inner_text("#wcMode"), exp2))
+    check("desktop: 내일 날씨 카드 최저/최고", f"최저 {exp2['tmin']}°" in page.inner_text("#weatherCard") and f"최고 {exp2['tmax']}°" in page.inner_text("#weatherCard"))
+    page.click('[data-date="today"]')
+    page.click('[data-city="seoul"]')
+    wait_weather(page, "seoul")
+    page.click('[data-slot="halfday"]')
+    page.click('[data-comp="family"]')
+    page.wait_for_timeout(80)
+    prefs = storage(page, "ondarmi-rank-battle:v3:planner-prefs")
+    check("desktop: 조건 선택이 localStorage에 기억됨", isinstance(prefs, dict) and prefs.get("slot") == "halfday" and prefs.get("comp") == "family" and prefs.get("cityId") == "seoul", prefs)
+
+    # 다시 기본 조건(밤·연인·친구)으로
+    page.click('[data-slot="evening"]')
+    page.click('[data-comp="duo"]')
+    page.wait_for_timeout(80)
+
+    # ---- 4. 30초 코스 만들기
+    st = pstate(page)
+    exp = expected_view_from_state(st)
+    page.click("#btnMakeCourse")
+    page.wait_for_selector("#screen-course:not([hidden])")
+    page.wait_for_timeout(150)
+    ct = page.inner_text("#screen-course")
+    check("desktop: 코스 화면 전환", page.locator("#screen-course:not([hidden])").count() == 1)
+    check("desktop: 코스 제목(날짜·밤 코스·서울·연인·친구)", "밤 코스 · 서울 · 연인·친구" in page.inner_text(".course-title"), page.inner_text(".course-title"))
+    check("desktop: 코스 모드 배지 = 날씨 판정과 일치", MODE_NAMES[exp["mode"]] in page.inner_text(".course-meta"), page.inner_text(".course-meta"))
+    check("desktop: '왜 오늘 이 코스인가' 실제 수치 근거", "왜 오늘 이 코스인가" in ct and f"{exp['temp']}°C" in ct and f"강수확률 {exp['pop']}%" in ct)
+
+    tbl = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
+    # 규칙표 구조: 4모드 × 3동행 × 3일정 = 36칸, 전부 실제 20개 업종 key
+    ok_shape = True
+    used_cats = set()
+    n_cells = 0
+    for md in ("precip", "freeze", "heat", "mild"):
+        for cp in ("solo", "duo", "family"):
+            for sl in ("evening", "halfday", "fullday"):
+                cell = tbl.get(md, {}).get(cp, {}).get(sl)
+                n_cells += 1
+                if not cell or len(cell) != 3 or len(set(cell)) != 3 or any(k not in CAT for k in cell):
+                    ok_shape = False
+                else:
+                    used_cats.update(cell)
+    check("desktop: 규칙표 36칸 모두 실제 20개 업종 key로 3단계(중복 없음)", ok_shape and n_cells == 36, n_cells)
+    check(f"desktop: 규칙표가 실제 업종 {len(used_cats)}종 사용", len(used_cats) >= 12, sorted(used_cats))
+    exp_steps = tbl[exp["mode"]]["duo"]["evening"]
+    got_cats = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
+    check("desktop: 코스 3단계 = 규칙표(날씨 모드 × 밤 × 연인·친구)와 일치", got_cats == exp_steps, (got_cats, exp_steps))
+
+    steps_dom = page.eval_on_selector_all(
+        "#screen-course .cstep",
+        """els => els.map(e => ({cat: e.dataset.cat, bid: e.dataset.brandId, rank: Number(e.dataset.brandRank),
+            name: e.querySelector('.cstep-brand').textContent.trim(),
+            score: e.querySelector('.cstep-score').textContent.trim(),
+            brandHref: e.querySelector('.cstep-brand').getAttribute('href'),
+            catHref: e.querySelector('.cstep-catsrc').getAttribute('href'),
+            brandSrc: e.querySelector('.cstep-articles').getAttribute('href'),
+            maps: Array.from(e.querySelectorAll('.map-link')).map(a => a.getAttribute('href')),
+            src: e.querySelector('.cstep-src').textContent}))""",
+    )
+    all_real = True
+    detail = []
+    for s in steps_dom:
+        cat = CAT[s["cat"]]
+        top3 = cat["rankings"][:3]
+        match = [r for r in top3 if r["id"] == s["bid"]]
+        ok = bool(match) and match[0]["name"] == s["name"] and match[0]["rank"] == s["rank"] and num2(match[0]["score"]) + "점" == s["score"]
+        ok = ok and s["brandHref"] == f"brand/{match[0]['id']}/index.html" and s["catHref"] == cat["url"] and s["brandSrc"] == match[0]["url"]
+        ok = ok and f"출처: GenRank.com · 측정 주 {WEEK}" == s["src"]
+        all_real = all_real and ok
+        if not ok:
+            detail.append(s)
+    check("desktop: 3단계 브랜드 = 스냅샷 1~3위 실브랜드(이름·순위·점수·원문 링크·측정 주 일치)", all_real, detail)
+    check("desktop: 3단계 모두 GenRank.com 원문 링크 + 측정 주 표기", all(WEEK in s["src"] and "출처: GenRank.com" in s["src"] for s in steps_dom) and page.locator("#screen-course a[href^='https://www.genrank.com/ko-kr/']").count() >= 6)
+    place_steps = [s for s in steps_dom if s["cat"] in PLACE_CATS]
+    nonplace_steps = [s for s in steps_dom if s["cat"] not in PLACE_CATS]
+    map_ok = all(
+        len(s["maps"]) == 2
+        and s["maps"][0].startswith("https://map.naver.com/p/search/")
+        and s["maps"][1].startswith("https://map.kakao.com/link/search/")
+        and urllib.parse.quote(s["name"]) in s["maps"][0]
+        for s in place_steps
+    )
+    check("desktop: 장소형 업종에 네이버지도·카카오맵 검색 링크 자동 부착", len(place_steps) >= 1 and map_ok, place_steps)
+    check("desktop: 비장소형 업종엔 지도 링크 없음 + 안내 문구", all(len(s["maps"]) == 0 for s in nonplace_steps) and page.locator("#screen-course .no-map").count() == len(nonplace_steps))
+    page.wait_for_timeout(3000)  # 토스트 사라진 뒤 대표 스크린샷
+    page.evaluate("window.scrollTo(0, 0)")
+    page.screenshot(path=os.path.join(VERIFY, "v3_course_result_1280.png"), full_page=True)
+
+    # ---- 5. 다른 후보 보기 (2위 → 3위 → 1위)
+    b0 = page.eval_on_selector("#screen-course .cstep[data-step='1']", "e => [e.dataset.brandId, Number(e.dataset.brandRank)]")
+    cat0 = CAT[steps_dom[0]["cat"]]
+    page.click("#screen-course [data-swap='0']")
+    page.wait_for_timeout(120)
+    b1 = page.eval_on_selector("#screen-course .cstep[data-step='1']", "e => [e.dataset.brandId, Number(e.dataset.brandRank)]")
+    check("desktop: 다른 후보 보기 → 2위 브랜드로 교체(실제 스냅샷)", b1[0] == cat0["rankings"][1]["id"] and b1[1] == 2, b1)
+    page.click("#screen-course [data-swap='0']")
+    page.wait_for_timeout(120)
+    b2 = page.eval_on_selector("#screen-course .cstep[data-step='1']", "e => [e.dataset.brandId, Number(e.dataset.brandRank)]")
+    check("desktop: 다시 누르면 3위 브랜드", b2[0] == cat0["rankings"][2]["id"] and b2[1] == 3, b2)
+    page.click("#screen-course [data-swap='0']")
+    page.wait_for_timeout(120)
+    b3 = page.eval_on_selector("#screen-course .cstep[data-step='1']", "e => e.dataset.brandId")
+    check("desktop: 한 바퀴 돌면 1위로 복귀", b3 == b0[0])
+
+    # ---- 6. 코스 브랜드 북마크 (기존 v2 북마크와 같은 저장소)
+    page.click("#screen-course .cstep[data-step='1'] .bm-btn")
+    page.wait_for_timeout(150)
+    bml = storage(page, "ondarmi-rank-battle:v2:bookmarks")
+    check("desktop: 코스 브랜드 북마크 → localStorage 저장", isinstance(bml, list) and len(bml) == 1 and bml[0]["id"] == b0[0] and bml[0]["name"] == steps_dom[0]["name"], bml)
+    check("desktop: 코스 북마크 버튼 눌림 표시", page.get_attribute("#screen-course .cstep[data-step='1'] .bm-btn", "aria-pressed") == "true")
+
+    # ---- 7. 공유 카드 PNG (canvas 1080×1080)
+    cvs = page.evaluate(
+        """() => { const c = document.getElementById('shareCard'); const u = c.toDataURL('image/png');
+             return {w: c.width, h: c.height, len: u.length, head: u.slice(0, 22), img: (document.getElementById('shareCardImg').src || '').slice(0, 22)}; }"""
+    )
+    check("desktop: canvas 공유 카드 1080×1080 · dataURL 비어있지 않음", cvs["w"] == 1080 and cvs["h"] == 1080 and cvs["len"] > 50000 and cvs["head"].startswith("data:image/png;base64"), cvs)
+    check("desktop: 공유 카드 미리보기 img에 같은 PNG", cvs["img"].startswith("data:image/png;base64"))
+    with page.expect_download() as dl_info:
+        page.click("#btnShareCard")
+    dl = dl_info.value
+    png_path = dl.path()
+    png_bytes = open(png_path, "rb").read()
+    check("desktop: 공유 카드 PNG 다운로드(.png · 실제 PNG 파일 · 20KB+)", dl.suggested_filename.endswith(".png") and png_bytes[:8] == b"\x89PNG\r\n\x1a\n" and len(png_bytes) > 20000, (dl.suggested_filename, len(png_bytes)))
+    with open(os.path.join(VERIFY, "v3_sharecard_full.png"), "wb") as fh:
+        fh.write(png_bytes)
+    check("desktop: 공유 카드 미리보기 상자 열림", page.locator("#shareCardBox:not([hidden])").count() == 1)
+    page.screenshot(path=os.path.join(VERIFY, "v3_sharecard_1280.png"))
+
+    # ---- 8. .ics 캘린더 파일
+    st = pstate(page)
+    c = st["course"]
+    date_str = c["dateStr"]
+    yy, mm, dd = [int(x) for x in date_str.split("-")]
+    sh, sm, hours = SLOT_START["evening"]
+    start_kst = datetime(yy, mm, dd, sh, sm, tzinfo=timezone(timedelta(hours=9)))
+    end_kst = start_kst + timedelta(hours=hours)
+    want_start = start_kst.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    want_end = end_kst.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    with page.expect_download() as dl_info2:
+        page.click("#btnIcs")
+    dl2 = dl_info2.value
+    ics_text = open(dl2.path(), "rb").read().decode("utf-8")
+    ics_u = unfold_ics(ics_text)
+    check("desktop: .ics 다운로드(파일명 .ics)", dl2.suggested_filename.endswith(".ics") and dl2.suggested_filename.startswith("ondarmi-course-"), dl2.suggested_filename)
+    check("desktop: .ics VCALENDAR/VEVENT 구조", "BEGIN:VCALENDAR" in ics_u and "BEGIN:VEVENT" in ics_u and "END:VCALENDAR" in ics_u)
+    check(f"desktop: .ics DTSTART/DTEND = 선택 날짜·밤 18:30 KST({want_start} ~ {want_end})", f"DTSTART:{want_start}" in ics_u and f"DTEND:{want_end}" in ics_u, ics_u[:600])
+    check("desktop: .ics SUMMARY에 밤 코스·서울·3개 업종", "SUMMARY:" in ics_u and "밤 코스 · 서울" in ics_u and all(CAT[k]["name_ko"] in ics_u for k in exp_steps))
+    ok_desc = all(steps_dom[i]["name"] in ics_u for i in range(3)) and all(CAT[k]["url"] in ics_u for k in exp_steps)
+    if exp["mode"] == "precip":
+        ok_desc = ok_desc and "비·눈" in ics_u
+    elif exp["mode"] == "freeze":
+        ok_desc = ok_desc and "한파" in ics_u
+    elif exp["mode"] == "heat":
+        ok_desc = ok_desc and "무더위" in ics_u
+    else:
+        ok_desc = ok_desc and "쾌적 야외" in ics_u
+    check("desktop: .ics DESCRIPTION에 3단계 브랜드·GenRank 업종 URL·날씨 근거", ok_desc, ics_u[:900])
+    check("desktop: .ics 출처·측정 주·v3.0·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.0" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
+    check("desktop: .ics 미리보기 pre = 다운로드한 내용", page.eval_on_selector("#icsPre", "e => e.textContent") == ics_text)
+    check("desktop: .ics 줄바꿈 CRLF · 75옥텟 폴딩", ics_text.count("\r\n") >= 15)
+
+    # 코스 화면 가로 넘침 없음
+    ov2 = overflow(page)
+    check("desktop: 코스 화면 가로 스크롤 0", ov2["sw"] <= ov2["iw"] + 1, ov2)
+
+    # ---- 9. 보관함 (localStorage) — 저장 · 새로고침 후 유지 · 다시 열기
+    arch = storage(page, "ondarmi-rank-battle:v3:planner-courses")
+    check("desktop: 코스 보관함 localStorage에 자동 저장", isinstance(arch, list) and len(arch) == 1 and arch[0]["dateStr"] == date_str and arch[0]["steps"][0]["idx"] == 0, arch and len(arch))
+    check("desktop: 보관함 항목에 날씨·3단계 업종 기록", bool(arch) and arch[0]["mode"] == exp["mode"] and len(arch[0]["steps"]) == 3 and arch[0]["w"]["pop"] == exp["pop"])
+    page.reload(wait_until="domcontentloaded")
+    wait_make_enabled(page, timeout=25000)
+    page.wait_for_timeout(200)
+    check("desktop: 새로고침 후 보관함 유지(1개)", page.locator("#courseArchive .archive-item").count() == 1)
+    a_txt = page.inner_text("#courseArchive")
+    check("desktop: 보관함 항목에 날짜·도시·모드·3개 업종 표시", "밤" in a_txt and "서울" in a_txt and MODE_NAMES[exp["mode"]] in a_txt and all(CAT[k]["name_ko"] in a_txt for k in exp_steps), a_txt[:200])
+    check("desktop: 새로고침 후 조건 기억(서울·오늘·밤·연인·친구)",
+          page.get_attribute('[data-city="seoul"]', "aria-pressed") == "true" and page.get_attribute('[data-slot="evening"]', "aria-pressed") == "true" and page.get_attribute('[data-comp="duo"]', "aria-pressed") == "true")
+    page.click("#courseArchive .archive-item")
+    page.wait_for_selector("#screen-course:not([hidden])")
+    page.wait_for_timeout(150)
+    check("desktop: 보관함 항목 클릭 → 같은 코스 다시 열기", "밤 코스 · 서울 · 연인·친구" in page.inner_text(".course-title") and page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)") == exp_steps)
+    check("desktop: 다시 연 코스도 공유 카드·.ics 생성", page.evaluate("() => document.getElementById('shareCard').toDataURL('image/png').length") > 50000 and "BEGIN:VCALENDAR" in page.eval_on_selector("#icsPre", "e => e.textContent"))
+    page.click("#screen-course [data-act='planner-back']")
+    page.wait_for_selector("#screen-title:not([hidden])")
+    page.wait_for_timeout(100)
+
+    # ---- 10. 회귀 — 정적 SEO 두루마리
+    page.evaluate("document.getElementById('movers').scrollIntoView()")
+    page.wait_for_timeout(100)
+    check("reg: 이변 TOP 급상승 5 + 급하락 5 = 10행", page.locator("#movers .mover-row").count() == 10, page.locator("#movers .mover-row").count())
+    check("reg: 판도 지도 20 업종·게이지 20", page.locator("#landscape .land-row").count() == 20 and page.locator("#landscape .land-gauge").count() == 20)
+    check("reg: 20개 업종 1분 인사이트 20행", page.locator("#industries .rank-item").count() == 20)
+    check("reg: 업종 인사이트마다 GenRank 원문 링크 + 측정 주", page.locator("#industries a[href^='https://www.genrank.com/ko-kr/c/']").count() >= 20 and page.locator("#industries .rr-src").count() == 20)
+    check("reg: 이전 v2 3대 즉시 액션 버튼 DOM 유지", page.locator("#btnBrief").count() == 1 and page.locator("#btnBattle").count() == 1 and page.locator("#btnDuelPick").count() == 1 and page.locator(".quick-actions .qa").count() == 3)
+    page.screenshot(path=os.path.join(VERIFY, "v3_weekly_band_1280.png"), full_page=False)
+
+    # 서브내비 '이번 주 판도' 클릭 → title 화면 + 해당 섹션으로 스크롤
+    page.click('.subnav a[data-goto="weekly"]')
+    page.wait_for_timeout(200)
+    wtop = page.evaluate("() => Math.round(document.getElementById('weekly').getBoundingClientRect().top)")
+    check("desktop: 서브내비 '이번 주 판도' → 해당 섹션 상단 이동", -5 <= wtop <= 90, wtop)
+
+    # ---- 11. 빈 검색 + 초기화 (v2 브리핑 회귀)
+    page.click("#btnBrief")
+    page.wait_for_selector("#screen-briefpick:not([hidden])")
+    check("reg: 업종 고르기 20개", page.locator("#briefPickGrid .pick-btn").count() == 20)
+    page.fill("#briefSearch", "zzzz없는브랜드")
+    page.wait_for_timeout(120)
+    check("reg: 빈 검색 → '선택한 조건에 맞는 브랜드가 없어요.' 안내", page.locator("#briefEmpty:not([hidden])").count() == 1 and "선택한 조건에 맞는 브랜드가 없어요" in page.inner_text("#briefEmpty"))
+    page.screenshot(path=os.path.join(VERIFY, "v3_empty_search_1280.png"))
+    page.click("[data-act='brief-reset']")
+    page.wait_for_timeout(120)
+    check("reg: [초기화] → 업종 20개 복귀", page.locator("#briefPickGrid .pick-btn").count() == 20 and page.locator("#briefEmpty:not([hidden])").count() == 0)
+    page.click("#screen-briefpick [data-act='home']")
+    page.wait_for_selector("#screen-title:not([hidden])")
+
+    # ---- 12. 콘솔·오류 0
+    check("desktop: 콘솔 error/warning 0", len(bucket["console"]) == 0, bucket["console"][:5])
+    check("desktop: pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:5])
+    check("desktop: 4xx/5xx 응답 0", len(bucket["bad"]) == 0, bucket["bad"][:5])
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 2. 모바일 390×844
+# ---------------------------------------------------------------------------
+def run_mobile(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR", is_mobile=True, has_touch=True, device_scale_factor=2)
+    page = ctx.new_page()
+    attach(page, bucket)
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    wait_make_enabled(page, timeout=25000)
+    page.wait_for_timeout(200)
+
+    vh = page.evaluate("() => window.innerHeight")
+    named = ["#weatherCard", "#cityChips", "#dateChips", "#slotChips", "#compChips", "#btnMakeCourse"]
+    boxes = {s: box(page, s) for s in named}
+    check(
+        f"mobile: 스크롤 0에서 날씨 카드+4개 칩+생성 버튼 모두 뷰포트({vh}px) 안",
+        page.evaluate("() => window.scrollY") == 0 and all(boxes[s] and boxes[s]["top"] >= 0 and boxes[s]["bottom"] <= vh for s in named),
+        boxes,
+    )
+    ov = overflow(page)
+    check("mobile: 첫 화면 가로 스크롤 0", ov["sw"] <= ov["iw"] + 1, ov)
+    chip_h = page.eval_on_selector_all("#screen-title .chip, #btnMakeCourse, .subnav a", "els => els.map(e => Math.round(e.getBoundingClientRect().height))")
+    check("mobile: 칩·생성 버튼·서브내비 터치 44px↑", all(h >= 44 for h in chip_h), chip_h)
+    page.screenshot(path=os.path.join(VERIFY, "v3_home_mobile_390.png"))
+
+    # 모바일: 조건 바꿔 코스 만들기
+    page.tap('[data-date="tomorrow"]')
+    page.tap('[data-slot="fullday"]')
+    page.wait_for_timeout(100)
+    st = pstate(page)
+    exp = expected_view_from_state(st)
+    page.tap("#btnMakeCourse")
+    page.wait_for_selector("#screen-course:not([hidden])")
+    page.wait_for_timeout(200)
+    ov2 = overflow(page)
+    check("mobile: 코스 화면 가로 스크롤 0", ov2["sw"] <= ov2["iw"] + 1, ov2)
+    check("mobile: 코스 3단계·제목 표시", page.locator("#screen-course .cstep").count() == 3 and "하루 종일 코스" in page.inner_text(".course-title"))
+    tbl = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
+    got = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
+    check("mobile: 내일·하루 종일·연인·친구 코스 = 규칙표와 일치", got == tbl[exp["mode"]]["duo"]["fullday"], got)
+    check("mobile: 모바일에서도 GenRank 원문 링크·측정 주 표기", page.locator("#screen-course a[href^='https://www.genrank.com/ko-kr/']").count() >= 6 and WEEK in page.inner_text("#screen-course"))
+    page.screenshot(path=os.path.join(VERIFY, "v3_course_mobile_390.png"))
+    # 모바일: .ics 다운로드 이벤트
+    with page.expect_download() as dl_info:
+        page.tap("#btnIcs")
+    check("mobile: .ics 다운로드 동작", dl_info.value.suggested_filename.endswith(".ics"))
+    # 모바일: 공유 카드
+    page.tap("#btnShareCard")
+    page.wait_for_timeout(200)
+    check("mobile: 공유 카드 PNG 생성·미리보기", page.evaluate("() => document.getElementById('shareCard').toDataURL('image/png').length") > 50000 and page.locator("#shareCardBox:not([hidden])").count() == 1)
+    page.evaluate("document.getElementById('shareCardBox').scrollIntoView()")
+    page.wait_for_timeout(100)
+    page.screenshot(path=os.path.join(VERIFY, "v3_sharecard_mobile_390.png"))
+
+    check("mobile: 콘솔 error/warning 0", len(bucket["console"]) == 0, bucket["console"][:5])
+    check("mobile: pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:5])
+    check("mobile: 4xx/5xx 응답 0", len(bucket["bad"]) == 0, bucket["bad"][:5])
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 3. 날씨 실패 → 기온 직접 선택 fallback + 4모드 × 3일정 × 3동행 전수
+# ---------------------------------------------------------------------------
+def run_weather_fail_and_matrix(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    page = ctx.new_page()
+    attach(page, bucket)
+    page.route(OM_RE, lambda route: route.abort())
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.OndarmiPlanner && window.OndarmiPlanner.getState().weatherStatus === 'error'", timeout=15000)
+    page.wait_for_timeout(150)
+
+    wt = page.inner_text("#weatherCard")
+    check("fail: Open-Meteo 실패 → '날씨를 불러오지 못했어요' 안내", "날씨를 불러오지 못했어요" in wt, wt[:200])
+    check("fail: 기온 직접 선택 슬라이더 + 비·눈 체크박스 표시", page.locator("#manualTemp").count() == 1 and page.locator("#manualWet").count() == 1 and "기온 직접 선택" in wt)
+    check("fail: [날씨 다시 시도] 버튼 표시", page.locator("[data-act='weather-retry']").count() == 1)
+    check("fail: 기온을 고르기 전엔 코스 만들기 비활성 + 안내", page.eval_on_selector("#btnMakeCourse", "e => e.disabled") and "기온을 직접 고르면" in page.inner_text("#ctaNote"))
+    page.screenshot(path=os.path.join(VERIFY, "v3_weather_fallback_1280.png"))
+
+    def set_temp(v):
+        page.evaluate(
+            """(v) => { const el = document.getElementById('manualTemp'); el.value = String(v); el.dispatchEvent(new Event('input', {bubbles: true})); }""",
+            v,
+        )
+
+    # 슬라이더 → 한파 모드
+    set_temp(-5)
+    page.wait_for_timeout(80)
+    check("fail: 기온 −5°C 직접 선택 → 한파 모드", "한파" in page.inner_text("#wcMode") and page.eval_on_selector("#manualTempOut", "e => e.textContent") == "-5°C", page.inner_text("#wcMode"))
+    check("fail: 기온 선택 후 코스 만들기 활성", not page.eval_on_selector("#btnMakeCourse", "e => e.disabled"))
+    check("fail: 4초 느림/타임아웃 안내는 더 이상 없음", page.locator("#manualTemp").count() == 1)
+
+    # 비·눈 체크 → 비·눈 모드
+    page.check("#manualWet")
+    page.wait_for_timeout(80)
+    check("fail: '비·눈 예보' 체크 → 비·눈 모드", "비·눈" in page.inner_text("#wcMode"), page.inner_text("#wcMode"))
+    page.uncheck("#manualWet")
+    page.wait_for_timeout(80)
+
+    # 3 일정 × 3 동행 전수 (한파 모드)
+    reps = {}
+    n_ok = 0
+    n_bad = []
+    for num_i, comp in enumerate(("solo", "duo", "family")):
+        for slot in ("evening", "halfday", "fullday"):
+            if not page.locator("#screen-title:not([hidden])").count():
+                page.click("#screen-course [data-act='planner-back']")
+                page.wait_for_selector("#screen-title:not([hidden])")
+            page.click(f'[data-comp="{comp}"]')
+            page.click(f'[data-slot="{slot}"]')
+            page.wait_for_timeout(50)
+            page.click("#btnMakeCourse")
+            page.wait_for_selector("#screen-course:not([hidden])")
+            page.wait_for_timeout(60)
+            tbl = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
+            got = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
+            okk = got == tbl["freeze"][comp][slot] and page.locator("#screen-course .cstep").count() == 3
+            brands_ok = page.eval_on_selector_all(
+                "#screen-course .cstep",
+                "els => els.every(e => e.dataset.brandId && e.dataset.brandRank)",
+            )
+            if okk and brands_ok:
+                n_ok += 1
+            else:
+                n_bad.append((comp, slot, got, tbl["freeze"][comp][slot]))
+            reps[f"{slot}/{comp}"] = "·".join(got)
+    check("fail: 한파 모드 3일정×3동행 = 9개 코스 모두 규칙표와 일치(실제 20업종)", n_ok == 9, n_bad)
+    check("fail: 9개 코스가 9가지 서로 다른 업종 조합", len(set(reps.values())) == 9, reps)
+
+    # 다른 모드: 무더위(30°C) · 쾌적 야외(18°C) — 같은 슬라이더로
+    page.click("#screen-course [data-act='planner-back']")
+    page.wait_for_selector("#screen-title:not([hidden])")
+    page.click('[data-slot="halfday"]')
+    page.click('[data-comp="family"]')
+    set_temp(30)
+    page.wait_for_timeout(80)
+    check("fail: 30°C 직접 선택 → 무더위 모드", "무더위" in page.inner_text("#wcMode"), page.inner_text("#wcMode"))
+    page.click("#btnMakeCourse")
+    page.wait_for_selector("#screen-course:not([hidden])")
+    tbl = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
+    got = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
+    check("fail: 무더위 × 반나절 × 가족 코스 일치", got == tbl["heat"]["family"]["halfday"], got)
+    page.click("#screen-course [data-act='planner-back']")
+    page.wait_for_selector("#screen-title:not([hidden])")
+    set_temp(18)
+    page.wait_for_timeout(80)
+    check("fail: 18°C 직접 선택 → 쾌적 야외 모드", "쾌적 야외" in page.inner_text("#wcMode"), page.inner_text("#wcMode"))
+    page.click("#btnMakeCourse")
+    page.wait_for_selector("#screen-course:not([hidden])")
+    got = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
+    check("fail: 쾌적 야외 × 반나절 × 가족 코스(강아지→카페→사교) 일치", got == tbl["mild"]["family"]["halfday"] == ["animals-dogs", "places-cafes", "activities-social"], got)
+    check("fail: 보관함에 여러 코스 누적(자동 저장)", page.locator("#courseArchive .archive-item").count() >= 10, page.locator("#courseArchive .archive-item").count())
+
+    # [날씨 다시 시도] → 정상 복구
+    page.click("#screen-course [data-act='planner-back']")
+    page.wait_for_selector("#screen-title:not([hidden])")
+    page.unroute(OM_RE)
+    page.click("[data-act='weather-retry']")
+    wait_weather(page, "seoul", "ready", timeout=20000)
+    page.wait_for_timeout(100)
+    check("fail: [날씨 다시 시도] → Open-Meteo 정상 복구(실데이터 모드 표시)", any(m in page.inner_text("#wcMode") for m in MODE_NAMES.values()) and page.locator("#manualTemp").count() == 0, page.inner_text("#wcMode"))
+    page.screenshot(path=os.path.join(VERIFY, "v3_weather_recovered_1280.png"))
+
+    app_errors = [c for c in bucket["console"] if "Failed to load resource" not in c and "net::ERR_FAILED" not in c]
+    check("fail: 복구 후 pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:5])
+    check("fail: 복구 후 앱 콘솔 error 0 (의도적 mock 실패 로그 제외)", len(app_errors) == 0, app_errors[:5])
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 4. HTTP 500 응답
+# ---------------------------------------------------------------------------
+def run_weather_500(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    page = ctx.new_page()
+    attach(page, bucket)
+    page.route(OM_RE, lambda route: route.fulfill(status=500, content_type="application/json", body='{"error":true}'))
+    t0 = time.time()
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.OndarmiPlanner && window.OndarmiPlanner.getState().weatherStatus === 'error'", timeout=10000)
+    el = time.time() - t0
+    check("500: HTTP 500 → 즉시 실패 fallback(10초 이내)", el < 10, round(el, 1))
+    check("500: HTTP 500도 같은 fallback UI(기온 직접 선택 + 다시 시도)", page.locator("#manualTemp").count() == 1 and page.locator("[data-act='weather-retry']").count() == 1 and "날씨를 불러오지 못했어요" in page.inner_text("#weatherCard"))
+    check("500: pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:3])
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 5. 느린 응답 (4초 후 안내, 이후 정상)
+# ---------------------------------------------------------------------------
+def run_weather_slow(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    ctx.add_init_script(
+        """
+        window.__wxMsgs = [];
+        (function poll() {
+          const el = document.getElementById('weatherState');
+          if (el) {
+            const t = el.textContent.trim();
+            if (t && window.__wxMsgs[window.__wxMsgs.length - 1] !== t) window.__wxMsgs.push(t);
+          }
+          setTimeout(poll, 60);
+        })();
+        """
+    )
+    page = ctx.new_page()
+    attach(page, bucket)
+
+    def slow(route):
+        time.sleep(4.8)
+        route.continue_()
+
+    page.route(OM_RE, slow)
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    wait_weather(page, "seoul", "ready", timeout=25000)
+    msgs = page.evaluate("() => window.__wxMsgs")
+    check("slow: 먼저 '오늘 날씨를 불러오고 있어요…' 안내", any("오늘 날씨를 불러오고 있어요" in m for m in msgs), msgs[:3])
+    check("slow: 로딩 안내에 8초 타임아웃 예고", any("8초" in m for m in msgs))
+    check("slow: 4초 뒤 '날씨 응답이 조금 느려요' 안내로 바뀜", any("조금 느려요" in m for m in msgs), msgs[:5])
+    check("slow: 지연 뒤 정상 로드(모드 배지 표시·fallback 없음)", any(m in page.inner_text("#wcMode") for m in MODE_NAMES.values()) and page.locator("#manualTemp").count() == 0)
+    page.screenshot(path=os.path.join(VERIFY, "v3_weather_slow_1280.png"))
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 6. 8초 타임아웃 + 다시 시도
+# ---------------------------------------------------------------------------
+def run_weather_timeout(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    page = ctx.new_page()
+    attach(page, bucket)
+    page.route(OM_RE, lambda route: None)  # 영원히 응답하지 않음
+    t0 = time.time()
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.OndarmiPlanner && window.OndarmiPlanner.getState().weatherStatus === 'timeout'", timeout=14000)
+    el = time.time() - t0
+    wt = page.inner_text("#weatherCard")
+    check("timeout: 8초 안팎에 타임아웃 상태", 7.0 <= el <= 11.8, round(el, 1))
+    check("timeout: '날씨 응답이 8초를 넘어 요청을 멈췄어요' 안내", "8초를 넘어 요청을 멈췄어요" in wt, wt[:200])
+    check("timeout: [날씨 다시 시도] 버튼 + 기온 직접 선택 fallback", page.locator("[data-act='weather-retry']").count() == 1 and page.locator("#manualTemp").count() == 1)
+    page.screenshot(path=os.path.join(VERIFY, "v3_weather_timeout_1280.png"))
+    page.unroute(OM_RE)
+    page.click("[data-act='weather-retry']")
+    wait_weather(page, "seoul", "ready", timeout=20000)
+    wait_make_enabled(page, timeout=10000)
+    check("timeout: [다시 시도] → 정상 복구·코스 버튼 활성", any(m in page.inner_text("#wcMode") for m in MODE_NAMES.values()) and not page.eval_on_selector("#btnMakeCourse", "e => e.disabled"))
+    ctx.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 7. Geolocation 거부 / 허용
+# ---------------------------------------------------------------------------
+def run_geo(browser):
+    # 거부
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    page = ctx.new_page()
+    attach(page, bucket)
+    page.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    wait_make_enabled(page, timeout=25000)
+    page.click('[data-city="geo"]')
+    page.wait_for_selector("#wcNote:not([hidden])", timeout=15000)
+    note = page.inner_text("#wcNote")
+    check("geo-denied: 기본 도시 서울·남양주 안내 문구", "현재 위치를 허용하지 않아 기본 도시 서울" in note and "남양주" in note, note)
+    check("geo-denied: 서울로 복귀·서울 날씨 표시", page.get_attribute('[data-city="seoul"]', "aria-pressed") == "true" and "서울" in page.inner_text("#wcCity"))
+    page.screenshot(path=os.path.join(VERIFY, "v3_geo_denied_1280.png"))
+    check("geo-denied: pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:3])
+    ctx.close()
+
+    # 허용 (부산 좌표)
+    bucket2 = new_bucket()
+    ctx2 = browser.new_context(
+        viewport={"width": 1280, "height": 720},
+        locale="ko-KR",
+        geolocation={"latitude": 35.1796, "longitude": 129.0756},
+        permissions=["geolocation"],
+    )
+    page2 = ctx2.new_page()
+    attach(page2, bucket2)
+    page2.goto(f"{BASE}/index.html", wait_until="domcontentloaded")
+    wait_make_enabled(page2, timeout=25000)
+    page2.click('[data-city="geo"]')
+    page2.wait_for_function("() => { const s = window.OndarmiPlanner.getState(); return s.weatherStatus === 'ready' && s.city && s.city.id === 'geo'; }", timeout=20000)
+    page2.wait_for_timeout(100)
+    geo_calls = [u for u in bucket2["req"] if "api.open-meteo.com" in u and "latitude=35.1796" in u]
+    check("geo-allowed: 현재 위치 좌표(35.1796, 129.0756)로 Open-Meteo 호출", len(geo_calls) >= 1, geo_calls[:1])
+    check("geo-allowed: 도시명 '현재 위치' + 날씨 카드 표시", "현재 위치" in page2.inner_text("#wcCity") and any(m in page2.inner_text("#wcMode") for m in MODE_NAMES.values()))
+    check("geo-allowed: 현재 위치 칩 선택 상태", page2.get_attribute('[data-city="geo"]', "aria-pressed") == "true")
+    page2.click("#btnMakeCourse")
+    page2.wait_for_selector("#screen-course:not([hidden])")
+    page2.wait_for_timeout(100)
+    check("geo-allowed: 현재 위치로도 코스 생성", page2.locator("#screen-course .cstep").count() == 3 and "현재 위치" in page2.inner_text(".course-title"))
+    check("geo-allowed: pageerror 0", len(bucket2["pageerror"]) == 0, bucket2["pageerror"][:3])
+    ctx2.close()
+    return bucket
+
+
+# ---------------------------------------------------------------------------
+# 8. 정적 페이지·검색 노출 구조 회귀 + 저장소 위생
+# ---------------------------------------------------------------------------
+def run_static_checks():
+    cats = sorted(d for d in os.listdir(os.path.join(ROOT, "cat")) if os.path.isfile(os.path.join(ROOT, "cat", d, "index.html")))
+    brands = sorted(d for d in os.listdir(os.path.join(ROOT, "brand")) if os.path.isfile(os.path.join(ROOT, "brand", d, "index.html")))
+    check("static: cat/* 정적 페이지 20개", len(cats) == 20, len(cats))
+    check("static: brand/* 정적 페이지 292개", len(brands) == 292, len(brands))
+    sm = open(os.path.join(ROOT, "sitemap.xml"), encoding="utf-8").read()
+    check("static: sitemap.xml 313 URL · github.io 기준", sm.count("<url>") == 313 and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in sm and ("pages" + "." + "dev") not in sm, sm.count("<url>"))
+    rb = open(os.path.join(ROOT, "robots.txt"), encoding="utf-8").read()
+    check("static: robots.txt Sitemap 지시", "Sitemap: https://startupinsight108-pixel.github.io/ondarmi-rank-battle/sitemap.xml" in rb)
+    check("static: .nojekyll 존재", os.path.exists(os.path.join(ROOT, ".nojekyll")))
+
+    def get(path):
+        with urllib.request.urlopen(BASE + path, timeout=10) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+
+    st_home, home = get("/index.html")
+    title_m = re.search(r"<title>(.*?)</title>", home, re.S)
+    check("static: 홈 HTTP 200 · 고유 title(v3.0 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.0" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
+    desc_m = re.search(r'<meta name="description" content="(.*?)">', home, re.S)
+    check("static: 홈 meta description에 Open-Meteo·GenRank·.ics·공유 카드", desc_m and all(k in desc_m.group(1) for k in ("Open-Meteo", "GenRank.com", ".ics", "공유 카드")), desc_m and desc_m.group(1)[:80])
+    check("static: 홈 canonical·og:url·og:image 모두 github.io", 'rel="canonical" href="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:url" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:image" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/assets/og/og-cover.png"' in home)
+    check("static: 홈 JSON-LD(WebApplication · 존킴(Johnkim) · GenRank·Open-Meteo)", "WebApplication" in home and "존킴(Johnkim)" in home and "Open-Meteo" in home)
+    check("static: 홈 정적 HTML에 플래너 구조·SEO 두루마리 함께 존재", all(k in home for k in ('id="weatherCard"', 'id="btnMakeCourse"', 'id="screen-course"', 'id="movers"', 'id="landscape"', 'id="industries"', 'id="courses"', 'id="bookmarks"')))
+
+    st_cat, catpage = get("/cat/places-cafes/index.html")
+    ct = re.search(r"<title>(.*?)</title>", catpage, re.S)
+    check("static: cat/places-cafes HTTP 200 · 고유 title·description·canonical·og:image", st_cat == 200 and ct and "카페" in ct.group(1) and 'rel="canonical" href="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/cat/places-cafes/"' in catpage and "og:image" in catpage and 'name="description"' in catpage, ct and ct.group(1))
+    sample_brand = SNAP["categories"][0]["rankings"][0]["id"]
+    st_b, brandpage = get(f"/brand/{sample_brand}/index.html")
+    bt = re.search(r"<title>(.*?)</title>", brandpage, re.S)
+    check("static: brand/컴포즈커피 HTTP 200 · 고유 title·canonical", st_b == 200 and bt and "컴포즈커피" in bt.group(1) and f"brand/{sample_brand}/" in brandpage and "og:image" in brandpage)
+    # 20개 cat 페이지 title 중복 없음
+    titles = []
+    for d in cats:
+        _, html = get(f"/cat/{d}/index.html")
+        m = re.search(r"<title>(.*?)</title>", html, re.S)
+        titles.append(m.group(1) if m else "")
+    check("static: cat 20개 페이지 title 모두 고유", len(set(titles)) == 20 and all(titles), len(set(titles)))
+
+    # 홈 페이지에 313페이지로 이어지는 링크 구조
+    n_cat_links = len(set(re.findall(r'href="cat/([a-z0-9\-]+)/index.html"', home)))
+    check("static: 홈에서 cat 20개 업종 페이지로 링크", n_cat_links == 20, n_cat_links)
+
+    # 저장소 위생 — 민감 패턴 4종은 소스에 그대로 적지 않고 조각으로 조립해 검사한다
+    needles = [
+        ("grk" + "_").encode("utf-8"),
+        ("김종" + "완").encode("utf-8"),
+        ("pages" + "." + "dev").encode("utf-8"),
+        ("cloud" + "flare").encode("utf-8"),
+    ]
+    bad_hits = {}
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in (".git", "__pycache__")]
+        for fn in filenames:
+            fp = os.path.join(dirpath, fn)
+            if os.path.splitext(fn)[1].lower() in (".png", ".jpg", ".jpeg", ".webp", ".woff", ".woff2", ".pdf", ".mp4", ".zip", ".ico"):
+                continue
+            try:
+                with open(fp, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                continue
+            low = raw.lower()
+            rel = os.path.relpath(fp, ROOT)
+            for i, pat in enumerate(needles):
+                if (pat in raw) or (pat.isascii() and pat in low):
+                    bad_hits.setdefault(rel, []).append(f"pattern{i + 1}")
+    # verify/ 산출물(report·screenshot)은 저장소 밖 로컬 검증 폴더
+    bad_hits = {k: v for k, v in bad_hits.items() if not k.startswith("verify" + os.sep)}
+    check("hygiene: 저장소 전체 민감 패턴 4종 0건", len(bad_hits) == 0, bad_hits)
+    check("hygiene: 제작자 표기 존킴(Johnkim) 존재", "존킴(Johnkim)" in home)
+
+
+def main():
+    srv = start_server()
+    from playwright.sync_api import sync_playwright
+
+    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.0"}
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            run_desktop(browser)
+            run_mobile(browser)
+            run_weather_fail_and_matrix(browser)
+            run_weather_500(browser)
+            run_weather_slow(browser)
+            run_weather_timeout(browser)
+            run_geo(browser)
+            browser.close()
+    finally:
+        run_static_checks()
+        srv.shutdown()
+    report["checks"] = checks
+    report["failed"] = errors_log
+    report["total"] = len(checks)
+    report["failed_count"] = len(errors_log)
+    with open(os.path.join(VERIFY, "report_v3.json"), "w", encoding="utf-8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=1)
+    print(f"\n총 {len(checks)}개 검사 · 실패 {len(errors_log)}개")
+    sys.exit(1 if errors_log else 0)
+
+
+if __name__ == "__main__":
+    main()

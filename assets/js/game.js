@@ -1,5 +1,5 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v2.0 · game.js
+   온닮이 랭크 대전 v3.0 · game.js (v2.0 판도 엔진 + v3.0 플래너 연동 API)
    - 모든 카드·점수·순위는 data/genrank_snapshot.json (GenRank.com API v2 실응답)에서만 읽는다.
    - 격차·점유율·판정·변동·추격 난이도는 data/insights.json (같은 응답에서 자동 계산)을 그대로 읽는다.
    - 새 수치를 지어내는 코드는 없다.
@@ -28,7 +28,7 @@
 
   const SITE = 'https://startupinsight108-pixel.github.io/ondarmi-rank-battle';
   const NUM = ['一', '二', '三'];
-  const VERSION = 'v2.0';
+  const VERSION = 'v3.0';
   const GAUGE_MAX = 50;
   const LOAD_TIMEOUT_MS = 8000;
   const LOAD_SLOW_MS = 4000;
@@ -81,6 +81,30 @@
   let battle = null;
   let duel = null;
   let lastResult = null;
+
+  // v3.0 플래너(planner.js)가 측정 데이터 준비 완료를 기다리는 콜백
+  const readySubs = [];
+  function flushReady() {
+    const subs = readySubs.splice(0);
+    subs.forEach((cb) => {
+      try {
+        cb();
+      } catch (e) {
+        console.error(e);
+      }
+    });
+  }
+  function onReady(cb) {
+    if (state.data) {
+      try {
+        cb();
+      } catch (e) {
+        console.error(e);
+      }
+    } else {
+      readySubs.push(cb);
+    }
+  }
 
   // ------------------------------------------------------------------------
   // 로컬 저장소 (북마크 · 주간 점검 스탬프) — 실패해도 화면은 계속 동작
@@ -361,6 +385,7 @@
     'screen-duelpick',
     'screen-duel',
     'screen-error',
+    'screen-course',
   ];
 
   function showScreen(id, keepScroll) {
@@ -504,6 +529,7 @@
       renderBookmarks();
       renderStamp();
       routeFromQuery();
+      flushReady();
     } catch (err) {
       clearTimeout(slowTimer);
       clearTimeout(toTimer);
@@ -1736,6 +1762,25 @@
   if (btnBrief) btnBrief.addEventListener('click', () => state.data && showBriefPick());
   if (btnDuelPick) btnDuelPick.addEventListener('click', () => state.data && showDuelPick());
   if (btnRetryLoad) btnRetryLoad.addEventListener('click', () => init());
+
+  // v3.0 플래너(assets/js/planner.js)와 상태·함수를 공유하는 공개 핸들
+  window.OndarmiRankBattle = {
+    version: VERSION,
+    site: SITE,
+    onReady,
+    showScreen,
+    toast,
+    storeGet,
+    storeSet,
+    syncBookmarkButtons,
+    isBookmarked,
+    toggleBookmark,
+    bmButton,
+    getCat,
+    getIns,
+    f2,
+    getState: () => state,
+  };
 
   init();
 })();

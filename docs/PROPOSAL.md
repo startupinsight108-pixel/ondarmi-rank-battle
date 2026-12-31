@@ -1,8 +1,8 @@
 ---
 title: "온닮이 랭크 대전"
-subtitle: "Ondarmi Rank Battle — AI 6곳의 왕좌를 걸고 펼치는 5라운드 브랜드 승부"
+subtitle: "Ondarmi Rank Battle v3.0 — 오늘 날씨 × AI 추천 코스 플래너"
 doc_title: "GenRank.com 개발·영상 공모전 2027 · 개발 트랙 출품 기획서"
-version: "v2.0"
+version: "v3.0"
 author: "존킴(Johnkim)"
 date: "2026. 12. 31"
 ---
@@ -20,7 +20,8 @@ date: "2026. 12. 31"
 | 측정 주 | week_start `2026-12-27` (이전 주 `2026-12-20`) · 방법론 `7.3` |
 | 수집 시각 | 2026-12-31 15:03 (KST) · API 호출 22건 |
 | 카테고리 | 20개 (전체 657개 중 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
-| 게임 모드 | ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 (2개) |
+| 게임 모드 | 🗺 **오늘 날씨 × AI 추천 코스 플래너**(v3.0 메인) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
+| 외부 데이터 | **Open-Meteo** 실시간 날씨(무료 · API 키 없음) — 날씨 모드 4종 × 일정 3 × 동행 3 = 36칸 코스 규칙표 |
 | 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, GitHub Pages |
 | 라이브 주소 | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
 | 저장소 | https://github.com/startupinsight108-pixel/ondarmi-rank-battle |
@@ -42,6 +43,24 @@ date: "2026. 12. 31"
 | 디자인 (6.2 → 8~9) | — | 한지·먹빛·금박·주홍 인장 유지. 격차는 순수 CSS/CSS 막대·게이지(보라 그라데이션·이모지 남발 없음). 모바일 390×844 가로 스크롤 0, 터치 44px↑, 첫 화면에서 3대 액션 바로 보임 | `assets/css/game.css` · `verify/v2_home_1280.png` `v2_home_mobile_390.png` |
 
 추가 문서: `README.md`(타깃·순간, 인사이트 공식, 상태 UI, API 3경로 22회, 한계) · Playwright 223개 검사 전부 통과.
+
+
+# 1-2. v3.0 변경점 — v2.0 AI 심사평(43.8 / 80) 반영: 「오늘 날씨 × AI 추천 코스 플래너」
+
+v2.0 심사평의 핵심 감점은 **독창성(0.0) · 데이터의 새 쓰임(3.5) · 사용자와 문제(6.5) · 안정성(5.0) · 디자인(3.5)** 이었습니다. "순위를 표와 지도로 다시 보여 주고 변동을 세는 화면", "순위 데이터만 계산해 쓰고 다른 데이터나 기기 기능을 엮지 않음", "특정한 한 사람을 위해 만든 화면이 아님"이라는 지적을 그대로 짚어, v3.0은 **첫 화면 히어로와 1순위 메인 플로우를 「오늘 날씨 × AI 추천 코스 플래너」로 전면 재정렬**했습니다. 기존 판도 도구·5라운드 대결·정적 313페이지는 서브 메뉴(`.subnav`)와 `#weekly` 밴드로 유지했습니다.
+
+| 심사 항목 | v2.0 감점 사유(요약) | v3.0 변경 | 확인 위치 |
+| --- | --- | --- | --- |
+| 독창성 · 데이터의 새 쓰임 | 순위표·지도 재표시, 다른 데이터·기기 기능 없음 | **Open-Meteo 실시간 날씨(외부 API)** × GenRank.com 20개 업종 랭킹 결합 → 날씨 모드 4종(비·눈/한파/무더위/쾌적 야외) × 일정 3 × 동행 3 = **36칸 규칙표**로 실제 1~3위 브랜드 3단계 코스 자동 생성. 실제 기온·강수확률·강수량 근거의 "왜 오늘 이 코스인가" 문장 | `assets/js/planner.js` `COURSE_TABLE` `judgeMode()` `whySentence()` |
+| 사용자와 문제 | 대상이 넓고 특정 한 사람이 안 보임 | **"비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 연인·친구와 어디 가서 뭘 먹고 볼지 30초 만에 정하고 단톡방에 공유하려는 2030"** 한 사람·한 순간으로 고정. 첫 화면에 날씨 카드 + 지역/날짜/일정/동행 칩 + `30초 코스 만들기` 버튼이 스크롤 없이 보임 | `#screen-title` · `verify/v3_home_1280.png` · `v3_home_mobile_390.png` |
+| 핵심 기능 · 결과 후 행동 | 결과 다음 행동이 뚜렷하지 않음 | **기기·실생활 연동 3종**: ① `.ics` 캘린더 파일(UTC·폴딩·VALARM, 날짜/시각·3단계·GenRank URL 포함) ② 네이버지도/카카오맵 검색 링크(장소형 업종만) ③ HTML5 `<canvas>` **1080×1080 공유 카드 PNG**(한지·먹빛·금박·주홍 인장) · **코스 보관함**(localStorage 최근 12개) · 조건 기억 | `#btnIcs` `#btnShareCard` `#courseArchive` · `verify/v3_sharecard_full.png` |
+| GenRank.com 연결 (8.3) | (유지) | 코스의 모든 브랜드·업종 옆에 `GenRank.com` 원문 링크 + `측정 주 2026-12-27` + `출처: GenRank.com`. 공유 카드 PNG·.ics 안에도 출처·측정 주·원문 URL | `stepHtml()` `buildIcs()` `drawShareCard()` |
+| 안정성 (5.0) | README가 잘려 상태 처리 안내가 안 보임 | **README 맨 위 35줄 안에** ① 무엇인지 ② 실행 방법(배포 URL·`python3 -m http.server 8000`) ③ GenRank API 3경로 22회 + Open-Meteo ④ 상태 처리(정확한 문구·함수명)를 압축. JS도 실제 동작: 4초 느림 안내 · **8초 타임아웃(AbortController) + `[날씨 다시 시도]`** · 실패 시 **기온 직접 선택 fallback** · 빈 검색 + `[검색 초기화]` · Geolocation 거부 시 기본 도시 서울·남양주 안내. Playwright 140개 검사(실호출 + 실패·500·느림·타임아웃·위치 mock) | `README.md` 1~35줄 · `assets/js/planner.js` `fetchWeather()` `weatherStateHtml()` · `verify/report_v3.json` |
+| 디자인과 만듦새 (3.5) | 화면 배치·글꼴·색·모바일 완성도 확인 어려움 | 한지 `#f6efe2` · 먹빛 `#1c1813` · 금박 `#c99c4e` · 주홍 인장 `#a63429` 고유 팔레트(보라 그라데이션·이모지 아이콘·AI 카드 격자 없음). README 상단에 **디자인 시스템 표**(팔레트 hex·서체·모바일 390×844 가로 스크롤 0 실측·터치 44px↑) + **v3.0 스크린샷 9장**(`docs/screenshots/v3_*.jpg`) | `assets/css/game.css` · `README.md` · `docs/screenshots/v3_*.jpg` |
+
+**새 외부 데이터(무료·키 없음)**: Open-Meteo `GET https://api.open-meteo.com/v1/forecast?latitude=…&longitude=…&current=temperature_2m,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=Asia/Seoul&forecast_days=3` (도시 8곳 + 브라우저 Geolocation `현재 위치`). **GenRank.com 추가 호출은 0회** — v2.0 스냅샷(측정 주 2026-12-27 · 22회)을 그대로 씁니다.
+
+**v3.0 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **140개 검사 · 실패 0** (데스크톱 1280×720 · 모바일 390×844 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0 · 가로 스크롤 0 · Open-Meteo 실호출 대조 · 36칸 규칙표 전수 · .ics · 공유 카드 PNG · 보관함 · 실패/500/느림/타임아웃/위치 · 정적 313페이지 회귀 · 저장소 위생).
 
 
 # 2. 공모전과 심사 기준

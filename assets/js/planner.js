@@ -1,0 +1,1465 @@
+/* ==========================================================================
+   온닮이 랭크 대전 v3.0 · planner.js — 「오늘 날씨 × AI 추천 코스 플래너」
+   - 날씨: Open-Meteo (https://api.open-meteo.com/v1/forecast · 무료 · API 키 없음 · CORS 허용)
+     · 도시 8곳 + 브라우저 Geolocation(현재 위치)
+     · 실제 기온·강수확률·강수량·WMO 날씨 코드로 날씨 모드 4종 판정
+       비·눈 / 한파 / 무더위 / 쾌적 야외
+     · 4초 넘으면 느린 응답 안내 · 8초 타임아웃(AbortController) · 실패 시 기온 직접 선택 fallback
+   - 업종·브랜드·점수·순위·측정 주: data/genrank_snapshot.json (GenRank.com API v2 실응답) 그대로.
+     날씨에 맞춰 새 브랜드를 지어내지 않고, 실제 20개 업종의 상위 1~3위 브랜드만 코스에 쓴다.
+   - 날씨 모드 4 × 일정 3 × 동행 3 = 36개 규칙표(COURSE_TABLE) → 3단계 실제 코스
+   - 기기·실생활 연동: .ics 캘린더 파일 · 네이버지도/카카오맵 검색 링크 · 1080×1080 공유 카드 PNG(canvas)
+   - 재방문: localStorage 코스 보관함(최근 12개) + 조건 기억
+   ========================================================================== */
+(() => {
+  'use strict';
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const rb = window.OndarmiRankBattle;
+  if (!rb) return;
+
+  const SITE = rb.site;
+  const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
+  const WEATHER_TIMEOUT_MS = 8000;
+  const WEATHER_SLOW_MS = 4000;
+  const GEO_TIMEOUT_MS = 6000;
+  const STORE_ARCHIVE = 'ondarmi-rank-battle:v3:planner-courses';
+  const STORE_PREFS = 'ondarmi-rank-battle:v3:planner-prefs';
+  const ARCHIVE_MAX = 12;
+  const NUM = ['一', '二', '三'];
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+
+  // --------------------------------------------------------------------------
+  // 도시 (Open-Meteo 좌표) · 일정 · 동행
+  // --------------------------------------------------------------------------
+  const CITIES = [
+    { id: 'seoul', name: '서울', search: '서울', lat: 37.5665, lon: 126.978 },
+    { id: 'namyangju', name: '남양주·구리', search: '남양주', lat: 37.6443, lon: 127.2297 },
+    { id: 'incheon', name: '인천', search: '인천', lat: 37.4563, lon: 126.7052 },
+    { id: 'daejeon', name: '대전', search: '대전', lat: 36.3504, lon: 127.3845 },
+    { id: 'daegu', name: '대구', search: '대구', lat: 35.8714, lon: 128.6014 },
+    { id: 'gwangju', name: '광주', search: '광주', lat: 35.1595, lon: 126.8526 },
+    { id: 'busan', name: '부산', search: '부산', lat: 35.1796, lon: 129.0756 },
+    { id: 'jeju', name: '제주', search: '제주', lat: 33.4996, lon: 126.5312 },
+  ];
+  const GEO_CITY = { id: 'geo', name: '현재 위치', search: '', lat: null, lon: null };
+
+  const SLOTS = [
+    { id: 'evening', name: '밤', sub: '18:30', startH: 18, startM: 30, hours: 3 },
+    { id: 'halfday', name: '반나절', sub: '13:00', startH: 13, startM: 0, hours: 5 },
+    { id: 'fullday', name: '하루 종일', sub: '10:00', startH: 10, startM: 0, hours: 9 },
+  ];
+  const COMPS = [
+    { id: 'solo', name: '혼자' },
+    { id: 'duo', name: '연인·친구' },
+    { id: 'family', name: '가족·반려동물' },
+  ];
+  const DATES = [
+    { id: 'today', name: '오늘' },
+    { id: 'tomorrow', name: '내일' },
+    { id: 'weekend', name: '주말' },
+  ];
+
+  // --------------------------------------------------------------------------
+  // 날씨 모드 4종
+  // --------------------------------------------------------------------------
+  const MODES = {
+    precip: { id: 'precip', name: '비·눈', tag: '실내 코스', cls: 'm-precip', note: '비·눈을 피해 실내 위주로' },
+    freeze: { id: 'freeze', name: '한파', tag: '영하 실내 코스', cls: 'm-freeze', note: '영하 바람을 피해 따뜻한 실내 위주로' },
+    heat: { id: 'heat', name: '무더위', tag: '냉방 실내 코스', cls: 'm-heat', note: '더위를 피해 냉방 좋은 실내와 저녁 시간 위주로' },
+    mild: { id: 'mild', name: '쾌적 야외', tag: '산책·테라스 코스', cls: 'm-mild', note: '야외 활동하기 좋은 날씨라 산책·테라스 위주로' },
+  };
+
+  // WMO 날씨 코드 → 한국어 (Open-Meteo 문서 기준)
+  const WMO = {
+    0: '맑음', 1: '대체로 맑음', 2: '구름 조금', 3: '흐림', 45: '안개', 48: '안개',
+    51: '약한 이슬비', 53: '이슬비', 55: '짙은 이슬비', 56: '어는 이슬비', 57: '어는 이슬비',
+    61: '약한 비', 63: '비', 65: '강한 비', 66: '어는 비', 67: '어는 비',
+    71: '약한 눈', 73: '눈', 75: '많은 눈', 77: '눈 알갱이',
+    80: '약한 소나기', 81: '소나기', 82: '강한 소나기', 85: '소낙눈', 86: '많은 소낙눈',
+    95: '뇌우', 96: '우박 동반 뇌우', 99: '우박 동반 뇌우',
+  };
+  const WET_CODES = new Set([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99]);
+
+  // --------------------------------------------------------------------------
+  // 업종별 한 줄 설명 (실제 20개 업종 key 그대로)
+  // --------------------------------------------------------------------------
+  const CAT_NOTE = {
+    'places-cafes': '커피·빵과 함께 앉아 있기 좋은 카페·베이커리',
+    'products-food-coffee': '한 잔의 온기를 채우는 커피',
+    'services-restaurant-brands': '실내에서 든든하게 먹는 외식 한 끼',
+    'services-retail-convenience': '지나가며 간식·음료를 챙기는 편의점',
+    'services-food': '집에서 바로 받아 먹는 배달·밀키트',
+    'software-ecommerce-shopping': '집에서 편하게 둘러보는 쇼핑 앱',
+    'software-ecommerce-secondhand': '안 쓰는 물건을 정리하는 중고거래 앱',
+    'content-tv-kdramas': '집에서 몰아보는 K-드라마 홈시네마',
+    'content-music-kpop': '기분을 띄우는 K-Pop 플레이리스트',
+    'content-tv-anime': '가족과 함께 보기 좋은 애니메이션 홈시네마',
+    'content-gaming-mobile': '한 판 가볍게 즐기는 모바일 게임',
+    'software-ai': '코스 정리에도 쓸 수 있는 AI 도구',
+    'software-os-browsers': '집에서 쓰기 편한 웹 브라우저',
+    'animals-dogs': '야외 산책의 동반자 — 인기 견종',
+    'animals-cats': '집에서 함께 쉬는 고양이',
+    'animals-plants': '산책길에 들르기 좋은 식물·가드닝',
+    'places-study-cafes': '조용히 앉아 공부·작업하는 스터디카페',
+    'places-travel-countries': '다음 여행지를 떠올리는 여행지',
+    'activities-social': '보드게임 카페·방탈출·노래방 같은 놀이 활동',
+    'products-health-massage': '하루 끝을 풀어 주는 마사지·리커버리 기기',
+  };
+
+  // 지도 길찾기 링크를 붙이는 오프라인·장소형 업종
+  const PLACE_CATS = new Set([
+    'places-cafes',
+    'products-food-coffee',
+    'services-restaurant-brands',
+    'services-retail-convenience',
+    'places-study-cafes',
+    'activities-social',
+  ]);
+
+  // --------------------------------------------------------------------------
+  // 코스 규칙표 — 날씨 모드 4 × 동행 3 × 일정 3 = 36 (실제 20개 업종 key만 사용)
+  //   precip(비·눈): 실내 온기 코스 · freeze(한파): 영하 실내 · heat(무더위): 냉방 실내
+  //   mild(쾌적 야외): 산책·테라스
+  // --------------------------------------------------------------------------
+  const COURSE_TABLE = {
+    precip: {
+      solo: {
+        evening: ['products-food-coffee', 'services-restaurant-brands', 'content-tv-kdramas'],
+        halfday: ['places-cafes', 'places-study-cafes', 'services-restaurant-brands'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'content-tv-anime'],
+      },
+      duo: {
+        evening: ['places-cafes', 'services-restaurant-brands', 'content-tv-kdramas'],
+        halfday: ['places-cafes', 'activities-social', 'services-restaurant-brands'],
+        fullday: ['products-food-coffee', 'activities-social', 'services-restaurant-brands'],
+      },
+      family: {
+        evening: ['services-food', 'content-tv-kdramas', 'products-health-massage'],
+        halfday: ['places-cafes', 'services-restaurant-brands', 'products-health-massage'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'content-tv-anime'],
+      },
+    },
+    freeze: {
+      solo: {
+        evening: ['products-food-coffee', 'services-food', 'content-tv-kdramas'],
+        halfday: ['places-study-cafes', 'places-cafes', 'services-restaurant-brands'],
+        fullday: ['places-study-cafes', 'services-restaurant-brands', 'places-cafes'],
+      },
+      duo: {
+        evening: ['places-cafes', 'services-restaurant-brands', 'content-tv-kdramas'],
+        halfday: ['places-cafes', 'activities-social', 'services-restaurant-brands'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'activities-social'],
+      },
+      family: {
+        evening: ['services-food', 'content-tv-kdramas', 'products-health-massage'],
+        halfday: ['places-cafes', 'services-restaurant-brands', 'products-health-massage'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'content-tv-anime'],
+      },
+    },
+    heat: {
+      solo: {
+        evening: ['products-food-coffee', 'services-restaurant-brands', 'content-gaming-mobile'],
+        halfday: ['places-cafes', 'places-study-cafes', 'services-restaurant-brands'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'content-tv-kdramas'],
+      },
+      duo: {
+        evening: ['products-food-coffee', 'services-restaurant-brands', 'activities-social'],
+        halfday: ['places-cafes', 'services-restaurant-brands', 'content-tv-kdramas'],
+        fullday: ['places-cafes', 'activities-social', 'services-restaurant-brands'],
+      },
+      family: {
+        evening: ['services-food', 'content-tv-kdramas', 'products-health-massage'],
+        halfday: ['places-cafes', 'services-restaurant-brands', 'products-health-massage'],
+        fullday: ['places-cafes', 'services-restaurant-brands', 'content-tv-anime'],
+      },
+    },
+    mild: {
+      solo: {
+        evening: ['places-cafes', 'services-restaurant-brands', 'activities-social'],
+        halfday: ['animals-plants', 'places-cafes', 'services-restaurant-brands'],
+        fullday: ['animals-plants', 'places-cafes', 'services-restaurant-brands'],
+      },
+      duo: {
+        evening: ['places-cafes', 'services-restaurant-brands', 'activities-social'],
+        halfday: ['animals-plants', 'places-cafes', 'activities-social'],
+        fullday: ['animals-plants', 'services-restaurant-brands', 'activities-social'],
+      },
+      family: {
+        evening: ['animals-dogs', 'services-restaurant-brands', 'places-cafes'],
+        halfday: ['animals-dogs', 'places-cafes', 'activities-social'],
+        fullday: ['animals-dogs', 'places-cafes', 'services-restaurant-brands'],
+      },
+    },
+  };
+
+  const ROLE_BY_SLOT = {
+    evening: ['시작 — 저녁 전 한 잔·온기', '메인 — 저녁 한 끼', '마무리 — 밤'],
+    halfday: ['시작 — 오후 첫 코스', '메인 — 가운데 코스', '마무리 — 저녁 전'],
+    fullday: ['시작 — 오전', '메인 — 점심·낮', '마무리 — 오후'],
+  };
+
+  // --------------------------------------------------------------------------
+  // 상태
+  // --------------------------------------------------------------------------
+  const S = {
+    ready: false,
+    city: null,
+    dateOpt: 'today',
+    slot: 'evening',
+    comp: 'duo',
+    weather: null, // Open-Meteo 성공 결과
+    manual: { temp: 5, wet: false },
+    weatherStatus: 'loading', // loading | slow | timeout | error | manual | ready
+    weatherSeq: 0,
+    geoPending: false,
+    geoSeq: 0,
+    geoNote: '',
+    course: null,
+    archive: [],
+    prefs: {},
+    _wxShown: null,
+  };
+
+  // --------------------------------------------------------------------------
+  // 작은 도우미
+  // --------------------------------------------------------------------------
+  const round1 = (n) => Math.round(Number(n) * 10) / 10;
+  const round2 = (n) => Math.round(Number(n) * 100) / 100;
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  function weekdayOf(iso) {
+    const [y, m, d] = String(iso).split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  }
+  function addDaysIso(iso, n) {
+    const [y, m, d] = String(iso).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + n));
+    return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+  }
+  function kstToday() {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+    } catch (e) {
+      return new Date().toISOString().slice(0, 10);
+    }
+  }
+  function kstHour() {
+    try {
+      return Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false }).format(new Date())) % 24;
+    } catch (e) {
+      return new Date().getHours();
+    }
+  }
+  function mmdd(iso) {
+    return `${Number(iso.slice(5, 7))}.${Number(iso.slice(8, 10))}`;
+  }
+  function dateLabelOf(iso) {
+    return `${mmdd(iso)} (${WD[weekdayOf(iso)]})`;
+  }
+  const slotOf = (id) => SLOTS.find((s) => s.id === id) || SLOTS[0];
+  const compOf = (id) => COMPS.find((c) => c.id === id) || COMPS[0];
+
+  function defaultSlot() {
+    const h = kstHour();
+    if (h >= 17 || h < 4) return 'evening';
+    if (h >= 11) return 'halfday';
+    return 'fullday';
+  }
+
+  // --------------------------------------------------------------------------
+  // 저장소 — 코스 보관함 · 조건 기억 (실패해도 화면은 계속 동작)
+  // --------------------------------------------------------------------------
+  function loadArchive() {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(STORE_ARCHIVE) || '[]');
+      if (!Array.isArray(v)) return [];
+      return v.filter(
+        (c) => c && typeof c.id === 'string' && typeof c.dateStr === 'string' && Array.isArray(c.steps) && c.steps.length === 3
+      );
+    } catch (e) {
+      return [];
+    }
+  }
+  function persistArchive() {
+    try {
+      window.localStorage.setItem(STORE_ARCHIVE, JSON.stringify(S.archive));
+    } catch (e) {
+      /* 저장 실패해도 화면은 계속 */
+    }
+  }
+  function loadPrefs() {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(STORE_PREFS) || '{}');
+      return v && typeof v === 'object' ? v : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function savePrefs() {
+    try {
+      window.localStorage.setItem(
+        STORE_PREFS,
+        JSON.stringify({ cityId: S.city ? S.city.id : 'seoul', dateOpt: S.dateOpt, slot: S.slot, comp: S.comp })
+      );
+    } catch (e) {
+      /* noop */
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 날씨 판정
+  // --------------------------------------------------------------------------
+  function judgeMode(temp, wet) {
+    if (wet) return 'precip';
+    if (temp <= 0) return 'freeze';
+    if (temp >= 28) return 'heat';
+    return 'mild';
+  }
+
+  function dayIndexFor(days, opt) {
+    if (!days || !days.length) return 0;
+    if (opt === 'today') return 0;
+    if (opt === 'tomorrow') return Math.min(1, days.length - 1);
+    for (let i = 0; i < days.length; i++) if (weekdayOf(days[i].time) === 6) return i;
+    return days.length - 1;
+  }
+
+  function computedDateFor(opt) {
+    const t = kstToday();
+    if (opt === 'today') return t;
+    if (opt === 'tomorrow') return addDaysIso(t, 1);
+    let d = t;
+    for (let i = 0; i < 7; i++) {
+      if (weekdayOf(d) === 6) return d;
+      d = addDaysIso(d, 1);
+    }
+    return d;
+  }
+
+  function dateStrFor(opt) {
+    if (S.weather && S.weather.ok) return S.weather.days[dayIndexFor(S.weather.days, opt)].time;
+    return computedDateFor(opt);
+  }
+
+  // 선택한 날짜·일정의 날씨 뷰 (없으면 null)
+  function weatherView() {
+    const cityName = S.city ? S.city.name : '서울';
+    if (S.weatherStatus === 'ready' && S.weather && S.weather.ok) {
+      const days = S.weather.days;
+      const idx = dayIndexFor(days, S.dateOpt);
+      const d = days[idx];
+      const cur = S.weather.current;
+      const isToday = idx === 0;
+      const temp = isToday ? round1(cur.temp) : round1((d.tmax + d.tmin) / 2);
+      const wet = d.pop >= 50 || WET_CODES.has(d.code) || (isToday && (cur.precip > 0 || WET_CODES.has(cur.code)));
+      return {
+        src: 'open-meteo',
+        manual: false,
+        isToday,
+        dateStr: d.time,
+        cityName,
+        temp,
+        tmax: round1(d.tmax),
+        tmin: round1(d.tmin),
+        pop: d.pop,
+        code: d.code,
+        cond: WMO[d.code] || '날씨',
+        precip: isToday ? round2(cur.precip) : null,
+        wind: isToday ? round1(cur.wind) : null,
+        curTemp: round1(cur.temp),
+        curCode: cur.code,
+        curTime: cur.time,
+        mode: judgeMode(temp, wet),
+      };
+    }
+    if (S.weatherStatus === 'manual') {
+      const t = S.manual.temp;
+      return {
+        src: 'manual',
+        manual: true,
+        isToday: S.dateOpt === 'today',
+        dateStr: dateStrFor(S.dateOpt),
+        cityName,
+        temp: t,
+        tmax: null,
+        tmin: null,
+        pop: null,
+        code: null,
+        cond: S.manual.wet ? '비·눈(직접 선택)' : '직접 고른 기온',
+        precip: null,
+        wind: null,
+        mode: judgeMode(t, S.manual.wet),
+      };
+    }
+    return null;
+  }
+
+  function whySentence(v, slotId, compId) {
+    const M = MODES[v.mode];
+    const slotName = slotOf(slotId).name;
+    const compName = compOf(compId).name;
+    if (v.manual) {
+      return `직접 고른 ${v.temp}°C${v.mode === 'precip' ? ' · 비·눈' : ''} 기준으로 ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
+    }
+    if (v.isToday) {
+      return `지금 ${v.cityName} ${v.curTemp}°C · ${WMO[v.curCode] || v.cond} · 오늘 강수확률 ${v.pop}%${
+        v.precip > 0 ? ` · 강수 ${v.precip}mm` : ''
+      } · 바람 ${v.wind}km/h — ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
+    }
+    return `${mmdd(v.dateStr)} ${v.cityName} 최저 ${v.tmin}°C · 최고 ${v.tmax}°C · ${v.cond} · 강수확률 ${v.pop}% — ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
+  }
+
+  function weatherSummary(c) {
+    const w = c.w;
+    const M = MODES[c.mode];
+    if (w.manual) return `${M.name} 모드 · 직접 고른 ${w.temp}°C${c.mode === 'precip' ? ' · 비·눈' : ''}`;
+    if (w.isToday) {
+      return `${M.name} 모드 · 지금 ${w.curTemp}°C · ${WMO[w.curCode] || w.cond} · 강수확률 ${w.pop}%${
+        w.precip > 0 ? ` · 강수 ${w.precip}mm` : ''
+      } · 바람 ${w.wind}km/h`;
+    }
+    return `${M.name} 모드 · 최저 ${w.tmin}°C / 최고 ${w.tmax}°C · ${w.cond} · 강수확률 ${w.pop}%`;
+  }
+
+  // --------------------------------------------------------------------------
+  // 날씨 카드 + 상태 UI (로딩 · 느림 · 8초 타임아웃 · 실패 → 기온 직접 선택)
+  // --------------------------------------------------------------------------
+  function weatherStateHtml(st) {
+    if (st === 'loading') {
+      return `<p class="wx-msg"><span class="spinner" aria-hidden="true"></span>오늘 날씨를 불러오고 있어요… <small>보통 1초 안에 끝나요. 8초가 지나도 응답이 없으면 다시 시도 버튼을 보여드릴게요.</small></p>`;
+    }
+    if (st === 'slow') {
+      return `<p class="wx-msg wx-slow">날씨 응답이 조금 느려요. 잠시만 더 기다려 주세요… <small>8초까지 기다린 뒤에도 응답이 없으면 다시 시도 버튼을 보여드릴게요.</small></p>`;
+    }
+    if (st === 'timeout' || st === 'error') {
+      const lead =
+        st === 'timeout'
+          ? '날씨 응답이 8초를 넘어 요청을 멈췄어요.'
+          : '날씨를 불러오지 못했어요 (네트워크 오류).';
+      return `<div class="wx-fallback" id="wxFallback">
+        <p class="wx-msg wx-err"><strong>${lead}</strong> 기온을 직접 고르면 같은 규칙으로 코스를 만들 수 있어요.</p>
+        <label class="wx-manual-label" for="manualTemp">기온 직접 선택 <output id="manualTempOut" for="manualTemp">${S.manual.temp}°C</output></label>
+        <input type="range" id="manualTemp" min="-15" max="35" step="1" value="${S.manual.temp}" aria-label="기온 직접 선택 (섭씨)">
+        <label class="wx-wet"><input type="checkbox" id="manualWet"${S.manual.wet ? ' checked' : ''}> 비·눈 예보</label>
+        <button type="button" class="btn btn-sm btn-ghost" data-act="weather-retry">날씨 다시 시도</button>
+      </div>`;
+    }
+    if (st === 'manual') {
+      return `<div class="wx-fallback" id="wxFallback">
+        <p class="wx-msg"><strong>직접 고른 기온 ${S.manual.temp}°C${S.manual.wet ? ' · 비·눈' : ''}</strong>으로 코스를 만듭니다.</p>
+        <label class="wx-manual-label" for="manualTemp">기온 직접 선택 <output id="manualTempOut" for="manualTemp">${S.manual.temp}°C</output></label>
+        <input type="range" id="manualTemp" min="-15" max="35" step="1" value="${S.manual.temp}" aria-label="기온 직접 선택 (섭씨)">
+        <label class="wx-wet"><input type="checkbox" id="manualWet"${S.manual.wet ? ' checked' : ''}> 비·눈 예보</label>
+        <button type="button" class="btn btn-sm btn-ghost" data-act="weather-retry">날씨 다시 시도</button>
+      </div>`;
+    }
+    return '';
+  }
+
+  function canMake() {
+    return S.ready && (S.weatherStatus === 'ready' || S.weatherStatus === 'manual');
+  }
+
+  function renderWeatherCard() {
+    const card = $('#weatherCard');
+    if (!card) return;
+    const st = S.weatherStatus;
+    card.dataset.state = st;
+    const prev = S._wxShown;
+    const rebuild = prev !== st && !(st === 'manual' && (prev === 'error' || prev === 'timeout'));
+    if (rebuild) {
+      S._wxShown = st;
+      const ws = $('#weatherState');
+      if (ws) ws.innerHTML = weatherStateHtml(st);
+    }
+
+    const cityName = S.city ? S.city.name : '서울';
+    const elCity = $('#wcCity');
+    const elTemp = $('#wcTemp');
+    const elCond = $('#wcCond');
+    const elRange = $('#wcRange');
+    const elWhy = $('#wcWhy');
+    const elMode = $('#wcMode');
+    const elNote = $('#wcNote');
+    if (elCity) elCity.textContent = cityName;
+    if (elNote) {
+      elNote.textContent = S.geoNote || '';
+      elNote.hidden = !S.geoNote;
+    }
+
+    const v = weatherView();
+    const btn = $('#btnMakeCourse');
+    const ctaNote = $('#ctaNote');
+    if (!v) {
+      if (elMode) {
+        elMode.className = 'wc-mode';
+        elMode.textContent =
+          st === 'slow' ? '날씨 응답이 느려요…' : st === 'timeout' ? '날씨 응답 시간 초과' : st === 'error' ? '날씨를 불러오지 못했어요' : '날씨 불러오는 중…';
+      }
+      if (elTemp) elTemp.textContent = '–°';
+      if (elCond) {
+        elCond.textContent =
+          st === 'loading' ? '오늘 날씨를 불러오고 있어요…' : st === 'slow' ? '조금 느려요. 잠시만 더 기다려 주세요…' : '아래에서 기온을 직접 고르면 코스를 만들 수 있어요';
+      }
+      if (elRange) elRange.textContent = '';
+      if (elWhy) {
+        elWhy.textContent =
+          st === 'error' || st === 'timeout'
+            ? '날씨 없이도 코스를 만들 수 있어요. 아래에서 기온을 직접 고르면 같은 규칙(한파·비·눈·무더위·쾌적 야외)으로 3단계를 짭니다.'
+            : '날씨를 불러오는 대로 오늘 날씨에 맞는 3단계 코스를 만들어 드려요.';
+      }
+      if (btn) btn.disabled = true;
+      if (ctaNote) {
+        ctaNote.textContent =
+          st === 'error' || st === 'timeout'
+            ? '날씨를 불러오지 못했어요 — 아래에서 기온을 직접 고르면 코스를 만들 수 있어요.'
+            : '날씨를 불러오는 중이에요… 잠시만요.';
+      }
+      return;
+    }
+
+    const M = MODES[v.mode];
+    if (elMode) {
+      elMode.className = `wc-mode ${M.cls}`;
+      elMode.textContent = `${M.name} · ${M.tag}`;
+    }
+    if (elTemp) elTemp.textContent = `${v.temp}°`;
+    if (elCond) elCond.textContent = v.manual ? `직접 고른 기온 · ${v.cond}` : `${v.cond} · 강수확률 ${v.pop}%`;
+    if (elRange) {
+      elRange.textContent = v.manual
+        ? ''
+        : v.isToday
+        ? `최저 ${v.tmin}° / 최고 ${v.tmax}° · 바람 ${v.wind}km/h`
+        : `최저 ${v.tmin}° / 최고 ${v.tmax}°`;
+    }
+    if (elWhy) elWhy.textContent = whySentence(v, S.slot, S.comp);
+    if (btn) btn.disabled = !canMake();
+    if (ctaNote) {
+      ctaNote.textContent =
+        st === 'manual'
+          ? '직접 고른 기온으로 코스를 만듭니다.'
+          : '지역·날짜·일정·동행을 고르고 누르면 끝. 실제 GenRank.com 업종·브랜드로만 짭니다.';
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Open-Meteo 호출 (4초 느림 안내 · 8초 타임아웃 · 실패 시 fallback)
+  // --------------------------------------------------------------------------
+  async function fetchWeather(city) {
+    if (!city || city.lat == null || city.lon == null) return;
+    const seq = ++S.weatherSeq;
+    S.weatherStatus = 'loading';
+    S.weather = null;
+    renderWeatherCard();
+
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const slowTimer = setTimeout(() => {
+      if (seq === S.weatherSeq && S.weatherStatus === 'loading') {
+        S.weatherStatus = 'slow';
+        renderWeatherCard();
+      }
+    }, WEATHER_SLOW_MS);
+    const toTimer = setTimeout(() => {
+      timedOut = true;
+      try {
+        ctrl.abort();
+      } catch (e) {
+        /* noop */
+      }
+    }, WEATHER_TIMEOUT_MS);
+
+    const url =
+      `${OPEN_METEO}?latitude=${encodeURIComponent(city.lat)}&longitude=${encodeURIComponent(city.lon)}` +
+      `&current=temperature_2m,precipitation,weather_code,wind_speed_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` +
+      `&timezone=Asia%2FSeoul&forecast_days=3`;
+
+    try {
+      let res;
+      try {
+        res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
+      } catch (e) {
+        throw new Error(timedOut ? 'TIMEOUT' : 'NETWORK');
+      }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      let j;
+      try {
+        j = await res.json();
+      } catch (e) {
+        throw new Error('JSON');
+      }
+      if (!j || !j.current || !j.daily || !Array.isArray(j.daily.time) || !j.daily.time.length) throw new Error('SHAPE');
+      if (seq !== S.weatherSeq) return;
+      clearTimeout(slowTimer);
+      clearTimeout(toTimer);
+      const cur = j.current;
+      S.weather = {
+        ok: true,
+        cityId: city.id,
+        cityName: city.name,
+        lat: city.lat,
+        lon: city.lon,
+        current: {
+          temp: Number(cur.temperature_2m),
+          precip: Number(cur.precipitation),
+          code: Number(cur.weather_code),
+          wind: Number(cur.wind_speed_10m),
+          time: String(cur.time || ''),
+        },
+        days: j.daily.time.map((t, i) => ({
+          time: String(t),
+          tmax: Number(j.daily.temperature_2m_max[i]),
+          tmin: Number(j.daily.temperature_2m_min[i]),
+          pop: Number(j.daily.precipitation_probability_max[i]),
+          code: Number(j.daily.weather_code[i]),
+        })),
+        fetchedAt: new Date().toISOString(),
+        latitude: j.latitude,
+        longitude: j.longitude,
+      };
+      S.weatherStatus = 'ready';
+      renderDateChips();
+      renderWeatherCard();
+    } catch (err) {
+      if (seq !== S.weatherSeq) return;
+      clearTimeout(slowTimer);
+      clearTimeout(toTimer);
+      S.weather = null;
+      S.weatherStatus = timedOut || (err && err.message === 'TIMEOUT') ? 'timeout' : 'error';
+      renderWeatherCard();
+    }
+  }
+
+  function requestGeolocation() {
+    const seq = ++S.geoSeq;
+    if (!navigator.geolocation) {
+      S.geoPending = false;
+      selectCity('seoul', true);
+      S.geoNote = '이 브라우저에서는 위치 기능을 쓸 수 없어 기본 도시 서울로 보여드려요. 남양주·구리는 지역 칩에서 고를 수 있어요.';
+      renderWeatherCard();
+      return;
+    }
+    S.geoPending = true;
+    renderCityChips();
+    rb.toast('현재 위치를 찾는 중이에요… 브라우저가 위치를 물으면 허용을 눌러 주세요');
+
+    let settled = false;
+    const onSuccess = (pos) => {
+      if (settled || seq !== S.geoSeq) return;
+      settled = true;
+      clearTimeout(geoFailTimer);
+      S.geoPending = false;
+      const lat = Math.round(pos.coords.latitude * 10000) / 10000;
+      const lon = Math.round(pos.coords.longitude * 10000) / 10000;
+      S.city = { id: 'geo', name: '현재 위치', search: '', lat, lon };
+      S.geoNote = '';
+      savePrefs();
+      renderCityChips();
+      renderWeatherCard();
+      fetchWeather(S.city);
+    };
+    const onFail = () => {
+      if (settled || seq !== S.geoSeq) return;
+      settled = true;
+      clearTimeout(geoFailTimer);
+      S.geoPending = false;
+      selectCity('seoul', true);
+      S.geoNote = '현재 위치를 허용하지 않아 기본 도시 서울로 보여드려요. 남양주·구리는 지역 칩에서 고를 수 있어요.';
+      renderWeatherCard();
+      rb.toast('현재 위치를 허용하지 않아 기본 도시 서울로 보여드려요');
+    };
+    // 브라우저가 위치 창을 띄우지 못하거나 응답이 없을 때를 대비한 자체 제한 시간
+    const geoFailTimer = setTimeout(onFail, GEO_TIMEOUT_MS);
+    try {
+      navigator.geolocation.getCurrentPosition(onSuccess, onFail, { timeout: GEO_TIMEOUT_MS, maximumAge: 300000 });
+    } catch (e) {
+      onFail();
+    }
+  }
+
+  function selectCity(id, quiet) {
+    S.geoSeq += 1; // 대기 중인 위치 요청 무효화
+    S.geoPending = false;
+    const city = id === 'geo' ? null : CITIES.find((c) => c.id === id);
+    if (!city) return;
+    S.city = city;
+    S.geoNote = '';
+    savePrefs();
+    renderCityChips();
+    renderDateChips();
+    renderWeatherCard();
+    fetchWeather(city);
+    if (!quiet) rb.toast(`${city.name} 날씨를 불러오는 중이에요…`);
+  }
+
+  // --------------------------------------------------------------------------
+  // 칩 렌더 (지역 · 날짜 · 일정 · 동행)
+  // --------------------------------------------------------------------------
+  function chipBtn(group, id, main, sub, on) {
+    return (
+      `<button type="button" class="chip${on ? ' is-on' : ''}" data-${group}="${esc(id)}" aria-pressed="${on ? 'true' : 'false'}">` +
+      `<span class="chip-k">${esc(main)}</span>${sub ? `<span class="chip-s">${esc(sub)}</span>` : ''}</button>`
+    );
+  }
+
+  function renderCityChips() {
+    const box = $('#cityChips');
+    if (!box) return;
+    const items = CITIES.map((c) => chipBtn('city', c.id, c.name, '', !!S.city && S.city.id === c.id));
+    items.push(chipBtn('city', 'geo', '현재 위치', S.geoPending ? '찾는 중…' : '', !!S.city && S.city.id === 'geo'));
+    box.innerHTML = items.join('');
+  }
+
+  function renderDateChips() {
+    const box = $('#dateChips');
+    if (!box) return;
+    box.innerHTML = DATES.map((d) => chipBtn('date', d.id, d.name, dateLabelOf(dateStrFor(d.id)), S.dateOpt === d.id)).join('');
+  }
+
+  function renderSlotChips() {
+    const box = $('#slotChips');
+    if (!box) return;
+    box.innerHTML = SLOTS.map((s) => chipBtn('slot', s.id, s.name, s.sub, S.slot === s.id)).join('');
+  }
+
+  function renderCompChips() {
+    const box = $('#compChips');
+    if (!box) return;
+    box.innerHTML = COMPS.map((c) => chipBtn('comp', c.id, c.name, '', S.comp === c.id)).join('');
+  }
+
+  function renderChips() {
+    renderCityChips();
+    renderDateChips();
+    renderSlotChips();
+    renderCompChips();
+  }
+
+  // --------------------------------------------------------------------------
+  // 코스 만들기
+  // --------------------------------------------------------------------------
+  function catOf(key) {
+    return rb.getCat(key);
+  }
+  function brandAt(cat, idx) {
+    const max = Math.min(2, cat.rankings.length - 1);
+    return cat.rankings[Math.max(0, Math.min(idx, max))];
+  }
+
+  function makeCourse() {
+    if (!canMake()) {
+      if (!S.ready) rb.toast('측정 데이터를 불러오는 중이에요… 잠시만요');
+      else rb.toast('날씨를 불러오거나 기온을 직접 고르면 코스를 만들 수 있어요');
+      return;
+    }
+    const v = weatherView();
+    if (!v) return;
+    const row = COURSE_TABLE[v.mode] && COURSE_TABLE[v.mode][S.comp];
+    const tpl = row && row[S.slot];
+    if (!tpl) {
+      rb.toast('이 조합의 코스 규칙을 찾지 못했어요');
+      return;
+    }
+    // 실제 스냅샷에 있는 업종만 사용 (없으면 건너뛰고 다음 후보)
+    const steps = [];
+    tpl.forEach((catKey) => {
+      if (catOf(catKey)) steps.push({ cat: catKey, idx: 0 });
+    });
+    if (steps.length < 3) {
+      rb.toast('업종 데이터가 부족해 코스를 만들지 못했어요. 잠시 뒤 다시 시도해 주세요');
+      return;
+    }
+    const dateStr = v.dateStr;
+    const id = [dateStr, S.slot, S.comp, S.city.id, v.mode, steps.map((s) => s.cat).join('+')].join('|');
+    const c = {
+      id,
+      ts: Date.now(),
+      cityId: S.city.id,
+      cityName: S.city.name,
+      citySearch: S.city.search || '',
+      dateOpt: S.dateOpt,
+      dateStr,
+      slot: S.slot,
+      comp: S.comp,
+      mode: v.mode,
+      w: Object.assign({}, v),
+      steps,
+    };
+    S.course = c;
+    saveToArchive(c);
+    rb.showScreen('screen-course');
+    renderCourse();
+    rb.toast('오늘 날씨에 맞는 3단계 코스를 만들었어요 · 보관함에 저장했습니다');
+  }
+
+  function courseTitle(c) {
+    return `${dateLabelOf(c.dateStr)} ${slotOf(c.slot).name} 코스 · ${c.cityName} · ${compOf(c.comp).name}`;
+  }
+
+  function stepHtml(c, st, i) {
+    const cat = catOf(st.cat);
+    if (!cat) return '';
+    const maxIdx = Math.min(2, cat.rankings.length - 1);
+    const idx = Math.max(0, Math.min(Number(st.idx) || 0, maxIdx));
+    const b = cat.rankings[idx];
+    const nextIdx = idx >= maxIdx ? 0 : idx + 1;
+    const nextBrand = cat.rankings[nextIdx];
+    const week = rb.getState().week || '';
+    const isPlace = PLACE_CATS.has(cat.key);
+    const q = encodeURIComponent(`${b.name} ${c.citySearch || c.cityName}`);
+    const maps = isPlace
+      ? `<a class="map-link" href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버지도에서 찾기</a>` +
+        `<a class="map-link" href="https://map.kakao.com/link/search/${q}" target="_blank" rel="noopener">카카오맵에서 찾기</a>`
+      : `<span class="no-map">온라인·집에서 즐기는 업종이라 지도 링크는 붙이지 않았어요</span>`;
+    const roles = ROLE_BY_SLOT[c.slot] || ROLE_BY_SLOT.evening;
+    return `<li class="cstep" data-step="${i + 1}" data-cat="${esc(cat.key)}" data-brand-id="${esc(b.id)}" data-brand-rank="${b.rank}">
+      <div class="cstep-no" aria-hidden="true">${NUM[i]}</div>
+      <div class="cstep-body">
+        <p class="cstep-role">${esc(roles[i])}</p>
+        <h3 class="cstep-cat"><a href="cat/${esc(cat.key)}/index.html">${esc(cat.name_ko)}</a> <a class="cstep-catsrc" href="${esc(cat.url)}" target="_blank" rel="noopener">업종 원문 · GenRank.com</a></h3>
+        <div class="cstep-brandrow">
+          <span class="cstep-rank">AI 추천 ${b.rank}위</span>
+          <a class="cstep-brand" href="brand/${esc(b.id)}/index.html">${esc(b.name)}</a>
+          <span class="cstep-score">${rb.f2(b.score)}점</span>
+          ${rb.bmButton(cat.key, b)}
+        </div>
+        <p class="cstep-note">${esc(CAT_NOTE[cat.key] || '')} — GenRank.com ${esc(cat.name_ko)} 업종 ${b.rank}위.</p>
+        <p class="cstep-links">${maps}<a class="cstep-articles" href="${esc(b.url)}" target="_blank" rel="noopener">브랜드 원문</a><span class="cstep-src">출처: GenRank.com · 측정 주 ${esc(week)}</span></p>
+        <p class="cstep-ctrl"><button class="btn-mini swap-btn" type="button" data-swap="${i}">다른 후보 보기 — ${esc(nextBrand.name)} (${nextBrand.rank}위)</button></p>
+      </div>
+    </li>`;
+  }
+
+  function renderCourse() {
+    const c = S.course;
+    const scr = $('#screen-course');
+    if (!c || !scr) return;
+    const M = MODES[c.mode];
+    const week = rb.getState().week || '';
+    const slot = slotOf(c.slot);
+    const stepsHtml = c.steps.map((st, i) => stepHtml(c, st, i)).join('');
+    const wxTag = c.w.manual
+      ? '직접 고른 기온'
+      : `Open-Meteo ${esc(c.w.isToday ? '지금 ' + String(c.w.curTime || '').replace('T', ' ') : '예보')}`;
+    scr.innerHTML = `<div class="course-inner">
+      <div class="course-top">
+        <button class="btn btn-ghost btn-sm" type="button" data-act="planner-back">← 조건 바꿔 다시 만들기</button>
+        <span class="course-saved" id="courseSavedNote">보관함에 자동 저장됨 · 이 브라우저</span>
+      </div>
+      <p class="course-kicker">오늘 날씨 × AI 추천 코스 · GenRank.com 측정 주 ${esc(week)} · ${wxTag}</p>
+      <h2 class="course-title">${esc(courseTitle(c))}</h2>
+      <p class="course-meta"><span class="wc-mode ${M.cls}">${M.name} · ${M.tag}</span> <span class="course-wxline">${esc(weatherSummary(c))}</span></p>
+      <p class="course-why"><strong>왜 오늘 이 코스인가</strong> — ${esc(whySentence(c.w, c.slot, c.comp))}</p>
+      <ol class="course-steps">
+${stepsHtml}
+      </ol>
+      <div class="course-actions" role="group" aria-label="코스 저장·공유">
+        <button class="btn btn-primary" id="btnIcs" type="button">캘린더 파일(.ics) 내려받기</button>
+        <button class="btn btn-primary" id="btnShareCard" type="button">단톡방 공유 카드 PNG</button>
+        <button class="btn btn-ghost" id="btnCourseBack" type="button" data-act="planner-back">← 조건 바꿔 다시 만들기</button>
+      </div>
+      <p class="course-actions-note">.ics는 Apple·Google·삼성 캘린더에서 바로 열립니다 — ${esc(c.dateStr)} ${pad2(slot.startH)}:${pad2(slot.startM)} 시작, ${slot.hours}시간 일정으로 3단계 코스와 GenRank 원문 URL이 들어갑니다. 공유 카드는 1080×1080 PNG로 저장됩니다.</p>
+      <div class="share-card-box" id="shareCardBox" hidden>
+        <figure class="share-preview"><img id="shareCardImg" alt="단톡방에 보낼 공유 카드 미리보기 (1080×1080)" width="540" height="540"></figure>
+        <div class="share-actions">
+          <button class="btn btn-sm" id="btnShareDl" type="button">PNG 다시 내려받기</button>
+          <p class="share-note">1080×1080 PNG · 한지·먹빛·금박·주홍 인장 · 출처: GenRank.com · 측정 주 ${esc(week)}</p>
+        </div>
+        <canvas id="shareCard" width="1080" height="1080" hidden></canvas>
+      </div>
+      <details class="ics-box" id="icsBox">
+        <summary>.ics 캘린더 파일 내용 미리보기</summary>
+        <pre id="icsPre"></pre>
+      </details>
+    </div>`;
+    rb.syncBookmarkButtons();
+    const png = drawShareCard(c);
+    const img = $('#shareCardImg');
+    if (img && png) img.src = png;
+    const pre = $('#icsPre');
+    if (pre) pre.textContent = buildIcs(c);
+  }
+
+  function swapCandidate(i) {
+    const c = S.course;
+    if (!c) return;
+    const st = c.steps[i];
+    const cat = catOf(st.cat);
+    if (!cat) return;
+    const maxIdx = Math.min(2, cat.rankings.length - 1);
+    st.idx = (Math.max(0, Math.min(st.idx, maxIdx)) + 1) % (maxIdx + 1);
+    saveToArchive(c);
+    renderCourse();
+    const b = brandAt(cat, st.idx);
+    rb.toast(`${cat.name_ko} 후보를 ${b.name}(${b.rank}위 · ${rb.f2(b.score)}점)으로 바꿨어요`);
+  }
+
+  // --------------------------------------------------------------------------
+  // .ics 캘린더 파일 (RFC 5545 · UTC 시각 · 75옥텟 줄바꿈)
+  // --------------------------------------------------------------------------
+  function icsEscape(s) {
+    return String(s ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+  }
+  function icsFold(line) {
+    const enc = new TextEncoder();
+    const out = [];
+    let cur = '';
+    let bytes = 0;
+    for (const ch of String(line)) {
+      const b = enc.encode(ch).length;
+      const limit = out.length === 0 ? 75 : 74;
+      if (bytes + b > limit) {
+        out.push(cur);
+        cur = ch;
+        bytes = b;
+      } else {
+        cur += ch;
+        bytes += b;
+      }
+    }
+    out.push(cur);
+    return out.map((l, i) => (i === 0 ? l : ' ' + l)).join('\r\n');
+  }
+  function icsDateTimeUTC(dt) {
+    return dt.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  }
+  function buildIcs(c) {
+    const slot = slotOf(c.slot);
+    const [y, m, d] = c.dateStr.split('-').map(Number);
+    const startUtc = new Date(Date.UTC(y, m - 1, d, slot.startH, slot.startM, 0) - 9 * 3600 * 1000);
+    const endUtc = new Date(startUtc.getTime() + slot.hours * 3600 * 1000);
+    const week = rb.getState().week || '';
+    const stepLines = c.steps.map((st, i) => {
+      const cat = catOf(st.cat);
+      const b = cat ? brandAt(cat, st.idx) : null;
+      return cat && b
+        ? `${i + 1}. ${cat.name_ko} — ${b.name} (GenRank ${b.rank}위 · ${rb.f2(b.score)}점)\n   업종 ${cat.url}\n   브랜드 ${b.url}`
+        : '';
+    });
+    const desc = [
+      whySentence(c.w, c.slot, c.comp),
+      '',
+      ...stepLines,
+      '',
+      `날씨: ${weatherSummary(c)}`,
+      `출처: GenRank.com · 측정 주 ${week} · 온닮이 랭크 대전 v3.0`,
+      `${SITE}/`,
+    ].join('\n');
+    const summary = `${slotOf(c.slot).name} 코스 · ${c.cityName} — ${c.steps
+      .map((st) => {
+        const cat = catOf(st.cat);
+        return cat ? cat.name_ko : '';
+      })
+      .filter(Boolean)
+      .join(' → ')}`;
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//ondarmi-rank-battle//v3.0//KO',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:ondarmi-course-${icsDateTimeUTC(new Date(c.ts || Date.now()))}-${c.cityId}@startupinsight108-pixel.github.io`,
+      `DTSTAMP:${icsDateTimeUTC(new Date(c.ts || Date.now()))}`,
+      `DTSTART:${icsDateTimeUTC(startUtc)}`,
+      `DTEND:${icsDateTimeUTC(endUtc)}`,
+      `SUMMARY:${icsEscape(summary)}`,
+      `LOCATION:${icsEscape(c.cityName)}`,
+      `DESCRIPTION:${icsEscape(desc)}`,
+      `URL:${SITE}/`,
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:오늘의 AI 추천 코스 3단계',
+      'TRIGGER:-PT30M',
+      'END:VALARM',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ];
+    return lines.map(icsFold).join('\r\n') + '\r\n';
+  }
+
+  // --------------------------------------------------------------------------
+  // 다운로드 도우미
+  // --------------------------------------------------------------------------
+  function downloadBlob(name, blob) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      try {
+        a.remove();
+      } catch (e) {
+        /* noop */
+      }
+      try {
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        /* noop */
+      }
+    }, 1500);
+  }
+  function dataUrlToBlob(dataUrl) {
+    const parts = String(dataUrl).split(',');
+    const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'image/png';
+    const bin = atob(parts[1] || '');
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: mime });
+  }
+
+  function downloadIcs() {
+    const c = S.course;
+    if (!c) return;
+    const text = buildIcs(c);
+    const blob = new Blob([text], { type: 'text/calendar;charset=utf-8' });
+    downloadBlob(`ondarmi-course-${c.dateStr.replace(/-/g, '')}.ics`, blob);
+    rb.toast('.ics 캘린더 파일을 내려받았어요 — 열면 3단계 코스가 일정으로 들어갑니다');
+  }
+
+  function downloadShareCard() {
+    const c = S.course;
+    if (!c) return;
+    const cv = $('#shareCard');
+    if (!cv) return;
+    let url = '';
+    try {
+      url = cv.toDataURL('image/png');
+    } catch (e) {
+      url = '';
+    }
+    if (!url) {
+      rb.toast('공유 카드를 만들지 못했어요. 다시 시도해 주세요');
+      return;
+    }
+    downloadBlob(`ondarmi-course-card-${c.dateStr.replace(/-/g, '')}.png`, dataUrlToBlob(url));
+    const box = $('#shareCardBox');
+    if (box) box.hidden = false;
+    const img = $('#shareCardImg');
+    if (img) img.src = url;
+    rb.toast('단톡방 공유 카드(1080×1080 PNG)를 내려받았어요');
+  }
+
+  // --------------------------------------------------------------------------
+  // 단톡방 공유 카드 PNG — 1080×1080 한지·먹빛·금박·주홍 인장
+  // --------------------------------------------------------------------------
+  function roundRectPath(ctx, x, y, w, h, r) {
+    if (typeof ctx.roundRect === 'function') {
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, r);
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function fitFont(ctx, text, maxW, size, weight, family) {
+    let s = size;
+    while (s > 16) {
+      ctx.font = `${weight} ${s}px ${family}`;
+      if (ctx.measureText(text).width <= maxW) break;
+      s -= 2;
+    }
+    return s;
+  }
+
+  function drawShareCard(c) {
+    const cv = $('#shareCard');
+    if (!cv || !cv.getContext) return '';
+    const ctx = cv.getContext('2d');
+    const W = 1080;
+    const H = 1080;
+    const INK = '#1c1813';
+    const HANJI = '#f6efe2';
+    const GOLD = '#c99c4e';
+    const CRIMSON = '#a63429';
+    const MUTED = '#6a583c';
+    const SERIF = '"Noto Serif CJK KR", "Noto Serif KR", "Nanum Myeongjo", Batang, serif';
+    const SANS = '"Noto Sans CJK KR", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    const week = rb.getState().week || '';
+    const method = rb.getState().method || '';
+
+    ctx.clearRect(0, 0, W, H);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#f9f3e7');
+    g.addColorStop(1, '#eee2c9');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    // 한지 결
+    ctx.strokeStyle = 'rgba(106, 88, 60, 0.055)';
+    ctx.lineWidth = 1;
+    for (let y = 12; y < H; y += 12) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    // 금박 이중 테두리
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(30, 30, W - 60, H - 60);
+    ctx.strokeStyle = 'rgba(166, 52, 41, .55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(46, 46, W - 92, H - 92);
+
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = MUTED;
+    ctx.font = `600 26px ${SANS}`;
+    ctx.fillText('온닮이 랭크 대전 v3.0 · 오늘 날씨 × AI 추천 코스', 88, 88);
+
+    const M = MODES[c.mode];
+    ctx.font = `800 26px ${SANS}`;
+    const tag = `${M.name} · ${M.tag}`;
+    const tw = ctx.measureText(tag).width + 36;
+    ctx.fillStyle = CRIMSON;
+    roundRectPath(ctx, W - 88 - tw, 82, tw, 48, 6);
+    ctx.fill();
+    ctx.fillStyle = HANJI;
+    ctx.fillText(tag, W - 88 - tw + 18, 91);
+
+    const title = `${dateLabelOf(c.dateStr)} ${slotOf(c.slot).name} 코스 · ${c.cityName}`;
+    fitFont(ctx, title, W - 176, 66, 900, SERIF);
+    ctx.fillStyle = INK;
+    ctx.fillText(title, 88, 136);
+
+    const wline = `${compOf(c.comp).name} · ${weatherSummary(c)}`;
+    ctx.fillStyle = '#4a3a25';
+    fitFont(ctx, wline, W - 176, 29, 600, SANS);
+    ctx.fillText(wline, 88, 224);
+
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(88, 280);
+    ctx.lineTo(W - 88, 280);
+    ctx.stroke();
+
+    const top = 314;
+    const rowH = 164;
+    c.steps.forEach((st, i) => {
+      const cat = catOf(st.cat);
+      if (!cat) return;
+      const b = brandAt(cat, st.idx);
+      const y = top + i * (rowH + 14);
+      ctx.fillStyle = 'rgba(201, 156, 78, .16)';
+      roundRectPath(ctx, 88, y, W - 176, rowH, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(201, 156, 78, .6)';
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, 88, y, W - 176, rowH, 12);
+      ctx.stroke();
+      // 번호 인장
+      ctx.fillStyle = CRIMSON;
+      ctx.beginPath();
+      ctx.arc(158, y + rowH / 2, 42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = HANJI;
+      ctx.font = `900 44px ${SERIF}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(NUM[i], 158, y + rowH / 2 + 2);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      // 업종
+      ctx.fillStyle = MUTED;
+      ctx.font = `600 26px ${SANS}`;
+      ctx.fillText(`${i + 1}단계 · ${cat.name_ko}`, 224, y + 18);
+      // 브랜드
+      fitFont(ctx, b.name, W - 176 - 136 - 250, 54, 900, SERIF);
+      ctx.fillStyle = INK;
+      ctx.fillText(b.name, 224, y + 56);
+      // 순위·점수
+      ctx.textAlign = 'right';
+      ctx.fillStyle = CRIMSON;
+      ctx.font = `800 27px ${SANS}`;
+      ctx.fillText(`AI 추천 ${b.rank}위`, W - 116, y + 34);
+      ctx.fillStyle = INK;
+      ctx.font = `800 36px ${SANS}`;
+      ctx.fillText(`${rb.f2(b.score)}점`, W - 116, y + 76);
+      ctx.textAlign = 'left';
+    });
+
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(88, 866);
+    ctx.lineTo(W - 88, 866);
+    ctx.stroke();
+    ctx.fillStyle = '#4a3a25';
+    ctx.font = `700 29px ${SANS}`;
+    ctx.fillText(`출처: GenRank.com · 측정 주 ${week} (방법론 v${method})`, 88, 888);
+    ctx.fillStyle = MUTED;
+    ctx.font = `500 21px ${SANS}`;
+    ctx.fillText('GenRank.com AI 추천 랭킹 실데이터 × Open-Meteo 날씨 · 지어낸 수치 없음', 88, 932);
+    ctx.fillText('제작 존킴(Johnkim) · startupinsight108-pixel.github.io/ondarmi-rank-battle', 88, 968);
+
+    // 주홍 인장
+    ctx.save();
+    ctx.translate(W - 148, H - 148);
+    ctx.rotate(-0.06);
+    ctx.strokeStyle = CRIMSON;
+    ctx.lineWidth = 5;
+    ctx.fillStyle = 'rgba(166, 52, 41, .08)';
+    roundRectPath(ctx, -52, -52, 104, 104, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = CRIMSON;
+    ctx.font = `900 40px ${SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('推', 0, -21);
+    ctx.fillText('薦', 0, 23);
+    ctx.restore();
+
+    try {
+      return cv.toDataURL('image/png');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 코스 보관함 (localStorage · 최근 12개)
+  // --------------------------------------------------------------------------
+  function archiveRecord(c) {
+    return {
+      id: c.id,
+      ts: c.ts,
+      cityId: c.cityId,
+      cityName: c.cityName,
+      citySearch: c.citySearch || '',
+      dateOpt: c.dateOpt,
+      dateStr: c.dateStr,
+      slot: c.slot,
+      comp: c.comp,
+      mode: c.mode,
+      w: c.w,
+      steps: c.steps.map((s) => ({ cat: s.cat, idx: s.idx })),
+    };
+  }
+
+  function saveToArchive(c) {
+    const rec = archiveRecord(c);
+    const i = S.archive.findIndex((x) => x.id === c.id);
+    if (i >= 0) S.archive.splice(i, 1);
+    S.archive.unshift(rec);
+    if (S.archive.length > ARCHIVE_MAX) S.archive.length = ARCHIVE_MAX;
+    persistArchive();
+    renderArchive();
+  }
+
+  function renderArchive() {
+    const box = $('#courseArchive');
+    if (!box) return;
+    if (!S.archive.length) {
+      box.innerHTML =
+        '<p class="archive-empty">아직 만든 코스가 없어요. 위 <b>30초 코스 만들기</b>를 누르면 날씨·날짜·동행별로 만든 코스가 여기에 쌓이고, 날씨가 바뀐 뒤에도 다시 열어볼 수 있습니다.</p>';
+      return;
+    }
+    const items = S.archive
+      .map((c) => {
+        const M = MODES[c.mode] || MODES.mild;
+        const names = c.steps
+          .map((st) => {
+            const cat = catOf(st.cat);
+            return cat ? cat.name_ko : '';
+          })
+          .filter(Boolean)
+          .join(' → ');
+        const wx = c.w && c.w.manual ? `직접 고른 ${c.w.temp}°C` : c.w && c.w.isToday ? `지금 ${c.w.curTemp}°C · ${c.w.cond} · 강수확률 ${c.w.pop}%` : `최저 ${c.w.tmin}°C / 최고 ${c.w.tmax}°C · ${c.w.cond}`;
+        return `<li class="archive-li"><button class="archive-item" type="button" data-act="course-open" data-course-id="${esc(c.id)}">
+          <span class="ai-top"><span class="ai-date">${esc(dateLabelOf(c.dateStr))} ${esc(slotOf(c.slot).name)}</span><span class="ai-city">${esc(c.cityName)}</span><span class="wc-mode ${M.cls}">${esc(M.name)}</span><span class="ai-comp">${esc(compOf(c.comp).name)}</span></span>
+          <span class="ai-steps">${esc(names)}</span>
+          <span class="ai-meta">${esc(wx)}</span>
+        </button></li>`;
+      })
+      .join('');
+    box.innerHTML = `<ol class="archive-list">${items}</ol>
+      <p class="archive-foot"><span class="archive-count">보관함 ${S.archive.length}개 (최근 ${ARCHIVE_MAX}개 · 이 브라우저에만 저장)</span> <button class="link-btn" type="button" data-act="archive-clear">보관함 비우기</button></p>`;
+  }
+
+  function openSaved(id) {
+    const rec = S.archive.find((x) => x.id === id);
+    if (!rec) return;
+    S.course = JSON.parse(JSON.stringify(rec));
+    rb.showScreen('screen-course');
+    renderCourse();
+  }
+
+  // --------------------------------------------------------------------------
+  // 내비게이션 · 이벤트
+  // --------------------------------------------------------------------------
+  function gotoSection(id) {
+    rb.showScreen('screen-title');
+    if (id === 'planner') {
+      window.scrollTo(0, 0);
+      return;
+    }
+    const el = document.getElementById(id);
+    if (el) {
+      const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 62);
+      try {
+        window.scrollTo({ top, behavior: 'instant' });
+      } catch (e) {
+        window.scrollTo(0, top);
+      }
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const nav = e.target.closest('.subnav a[data-goto]');
+    if (nav) {
+      e.preventDefault();
+      $$('.subnav a[data-goto]').forEach((a) => a.classList.toggle('is-on', a === nav));
+      gotoSection(nav.dataset.goto);
+      return;
+    }
+    const cityBtn = e.target.closest('#cityChips [data-city]');
+    if (cityBtn) {
+      if (cityBtn.dataset.city === 'geo') requestGeolocation();
+      else selectCity(cityBtn.dataset.city);
+      return;
+    }
+    const dateBtn = e.target.closest('#dateChips [data-date]');
+    if (dateBtn) {
+      S.dateOpt = dateBtn.dataset.date;
+      savePrefs();
+      renderDateChips();
+      renderWeatherCard();
+      return;
+    }
+    const slotBtn = e.target.closest('#slotChips [data-slot]');
+    if (slotBtn) {
+      S.slot = slotBtn.dataset.slot;
+      savePrefs();
+      renderSlotChips();
+      renderWeatherCard();
+      return;
+    }
+    const compBtn = e.target.closest('#compChips [data-comp]');
+    if (compBtn) {
+      S.comp = compBtn.dataset.comp;
+      savePrefs();
+      renderCompChips();
+      renderWeatherCard();
+      return;
+    }
+    if (e.target.closest('#btnMakeCourse')) {
+      makeCourse();
+      return;
+    }
+    const swapBtn = e.target.closest('[data-swap]');
+    if (swapBtn) {
+      swapCandidate(Number(swapBtn.dataset.swap));
+      return;
+    }
+    if (e.target.closest('#btnIcs')) {
+      downloadIcs();
+      return;
+    }
+    if (e.target.closest('#btnShareCard') || e.target.closest('#btnShareDl')) {
+      downloadShareCard();
+      return;
+    }
+    const actEl = e.target.closest('[data-act]');
+    if (!actEl) return;
+    const act = actEl.dataset.act;
+    if (act === 'planner-back') {
+      rb.showScreen('screen-title');
+      window.scrollTo(0, 0);
+    } else if (act === 'weather-retry') {
+      fetchWeather(S.city);
+      rb.toast('날씨를 다시 불러오고 있어요…');
+    } else if (act === 'course-open') {
+      openSaved(actEl.dataset.courseId);
+    } else if (act === 'archive-clear') {
+      S.archive = [];
+      persistArchive();
+      renderArchive();
+      rb.toast('코스 보관함을 비웠어요');
+    }
+  });
+
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'manualTemp') {
+      S.manual.temp = Number(e.target.value);
+      const out = $('#manualTempOut');
+      if (out) out.textContent = `${S.manual.temp}°C`;
+      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') S.weatherStatus = 'manual';
+      renderWeatherCard();
+    }
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'manualWet') {
+      S.manual.wet = !!e.target.checked;
+      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') S.weatherStatus = 'manual';
+      renderWeatherCard();
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // 부트
+  // --------------------------------------------------------------------------
+  function initPlanner() {
+    S.prefs = loadPrefs();
+    S.archive = loadArchive();
+    S.dateOpt = DATES.some((d) => d.id === S.prefs.dateOpt) ? S.prefs.dateOpt : 'today';
+    S.slot = SLOTS.some((s) => s.id === S.prefs.slot) ? S.prefs.slot : defaultSlot();
+    S.comp = COMPS.some((c) => c.id === S.prefs.comp) ? S.prefs.comp : 'duo';
+    S.city = CITIES.find((c) => c.id === S.prefs.cityId) || CITIES[0];
+
+    renderChips();
+    renderArchive();
+    renderWeatherCard();
+    fetchWeather(S.city);
+
+    rb.onReady(() => {
+      S.ready = true;
+      renderArchive();
+      renderWeatherCard();
+      rb.syncBookmarkButtons();
+    });
+
+    // 외부에서 검증할 수 있도록 현재 상태 읽기 전용 핸들 (데이터는 읽기만)
+    window.OndarmiPlanner = {
+      getState: () => ({
+        ready: S.ready,
+        city: S.city,
+        dateOpt: S.dateOpt,
+        slot: S.slot,
+        comp: S.comp,
+        weatherStatus: S.weatherStatus,
+        weather: S.weather,
+        course: S.course,
+        archive: S.archive,
+      }),
+      weatherView,
+      buildIcs: () => (S.course ? buildIcs(S.course) : ''),
+      COURSE_TABLE,
+      MODES,
+      CITIES,
+    };
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initPlanner);
+  else initPlanner();
+})();

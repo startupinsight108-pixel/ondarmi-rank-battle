@@ -16,11 +16,11 @@ SERIF = "/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.ttf"
 SANS = "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.ttf"
 
 W, H = 1200, 630
-INK = (20, 16, 11)
-GOLD = (201, 162, 74)
+INK = (28, 24, 19)
+GOLD = (201, 156, 78)
 GOLD_B = (228, 192, 106)
-HANJI = (243, 231, 201)
-CRIMSON = (165, 38, 28)
+HANJI = (246, 239, 226)
+CRIMSON = (166, 52, 41)
 
 
 def f(path, size):
@@ -38,9 +38,9 @@ def main():
     # 배경 그라데이션 (먹빛 + 은은한 주홍/금)
     for y in range(H):
         t = y / H
-        r = int(20 + 14 * (1 - abs(t - 0.35)))
-        g = int(16 + 8 * (1 - abs(t - 0.35)))
-        b = int(11 + 5 * (1 - abs(t - 0.35)))
+        r = int(28 + 14 * (1 - abs(t - 0.35)))
+        g = int(24 + 8 * (1 - abs(t - 0.35)))
+        b = int(19 + 5 * (1 - abs(t - 0.35)))
         d.line([(0, y), (W, y)], fill=(r, g, b))
     glow = Image.new("RGB", (W, H), (0, 0, 0))
     gd = ImageDraw.Draw(glow)
@@ -87,10 +87,10 @@ def main():
     d.text((x - 4 + w1 + 26, 122), t2, font=ft, fill=GOLD_B)
     w2 = d.textlength(t2, font=ft)
     d.rectangle([x - 2, 262, x + w1 + w2 + 22, 270], fill=CRIMSON)
-    d.text((x, 280), "ONDARMI RANK BATTLE  ·  v2.0 판도 이변 탐지기", font=f(SERIF, 26), fill=GOLD)
+    d.text((x, 282), "ONDARMI RANK BATTLE · v3.0 — 오늘 날씨 × AI 추천 코스 플래너", font=f(SERIF, 23), fill=GOLD)
 
-    d.text((x, 344), "매주 월요일, 내 업종 AI 추천 판도 1분 점검", font=f(SERIF, 30), fill=HANJI)
-    d.text((x, 396), f"이변 TOP · 독주/경합/혼전 판정 · 격차 · {n_cat}개 업종 · 카드 {n_card}장", font=f(SANS, 22), fill=(214, 198, 164))
+    d.text((x, 342), "30초 만에 완성하는 날씨 맞춤 3단계 코스", font=f(SERIF, 30), fill=HANJI)
+    d.text((x, 396), f"Open-Meteo 실시간 날씨 × GenRank.com {n_card}장 · .ics 캘린더 · 지도 · 공유 카드", font=f(SANS, 21), fill=(214, 198, 164))
 
     # 출처 뱃지
     badge = "출처: GenRank.com"
@@ -98,7 +98,7 @@ def main():
     bw = d.textlength(badge, font=fb)
     d.rectangle([x, 468, x + bw + 40, 468 + 52], fill=CRIMSON, outline=GOLD_B)
     d.text((x + 20, 479), badge, font=fb, fill=HANJI)
-    d.text((x + bw + 62, 484), f"측정 주 {week} · 방법론 v{snap.get('methodology_version','')}", font=f(SANS, 21), fill=(196, 179, 143))
+    d.text((x + bw + 62, 484), f"측정 주 {week} · 방법론 v{snap.get('methodology_version','')} · 날씨 Open-Meteo", font=f(SANS, 20), fill=(196, 179, 143))
 
     d.text((x, 552), "제작 존킴(Johnkim) · startupinsight108-pixel.github.io/ondarmi-rank-battle", font=f(SANS, 19), fill=(150, 132, 100))
 
