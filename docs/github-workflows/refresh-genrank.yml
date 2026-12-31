@@ -1,0 +1,47 @@
+name: Refresh GenRank data
+
+# 매주 월요일 09:00 KST (00:00 UTC)에 GenRank.com API v2를 다시 읽어
+# 스냅샷과 정적 페이지를 갱신한다. 수동 실행(workflow_dispatch)도 가능하다.
+on:
+  schedule:
+    - cron: "0 0 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-genrank
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch GenRank.com API v2 snapshot
+        env:
+          GENRANK_API_KEY: ${{ secrets.GENRANK_API_KEY }}
+        run: python3 scripts/fetch_genrank.py
+
+      - name: Build static pages (index.html, cat/*, brand/*, sitemap.xml, robots.txt)
+        run: python3 scripts/build_pages.py
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/genrank_snapshot.json index.html cat brand sitemap.xml robots.txt
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore: refresh GenRank snapshot ($(date -u +%F))"
+            git push
+          fi
