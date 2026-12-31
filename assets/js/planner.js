@@ -357,6 +357,7 @@
       const isToday = idx === 0;
       const temp = isToday ? round1(cur.temp) : round1((d.tmax + d.tmin) / 2);
       const wet = d.pop >= 50 || WET_CODES.has(d.code) || (isToday && (cur.precip > 0 || WET_CODES.has(cur.code)));
+      const codeShown = isToday ? cur.code : d.code; // 오늘은 지금 날씨 코드로 카드·근거 문장을 통일
       return {
         src: 'open-meteo',
         manual: false,
@@ -367,8 +368,8 @@
         tmax: round1(d.tmax),
         tmin: round1(d.tmin),
         pop: d.pop,
-        code: d.code,
-        cond: WMO[d.code] || '날씨',
+        code: codeShown,
+        cond: WMO[codeShown] || '날씨',
         precip: isToday ? round2(cur.precip) : null,
         wind: isToday ? round1(cur.wind) : null,
         curTemp: round1(cur.temp),
