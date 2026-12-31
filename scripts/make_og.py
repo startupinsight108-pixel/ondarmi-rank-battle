@@ -87,10 +87,10 @@ def main():
     d.text((x - 4 + w1 + 26, 122), t2, font=ft, fill=GOLD_B)
     w2 = d.textlength(t2, font=ft)
     d.rectangle([x - 2, 262, x + w1 + w2 + 22, 270], fill=CRIMSON)
-    d.text((x, 280), "ONDARMI RANK BATTLE", font=f(SERIF, 26), fill=GOLD)
+    d.text((x, 280), "ONDARMI RANK BATTLE  ·  v2.0 판도 이변 탐지기", font=f(SERIF, 26), fill=GOLD)
 
-    d.text((x, 344), "AI 6곳의 왕좌를 걸고 펼쳐지는 5라운드 브랜드 승부", font=f(SERIF, 27), fill=HANJI)
-    d.text((x, 396), f"{n_cat}개 카테고리 · 실제 GenRank.com 점수 카드 {n_card}장 · 2가지 모드", font=f(SANS, 23), fill=(214, 198, 164))
+    d.text((x, 344), "매주 월요일, 내 업종 AI 추천 판도 1분 점검", font=f(SERIF, 30), fill=HANJI)
+    d.text((x, 396), f"이변 TOP · 독주/경합/혼전 판정 · 격차 · {n_cat}개 업종 · 카드 {n_card}장", font=f(SANS, 22), fill=(214, 198, 164))
 
     # 출처 뱃지
     badge = "출처: GenRank.com"

@@ -1,126 +1,287 @@
-# 온닮이 랭크 대전 (Ondarmi Rank Battle)
+# 온닮이 랭크 대전 v2.0 (Ondarmi Rank Battle)
 
-**AI 6곳의 왕좌를 걸고 펼쳐지는 5라운드 브랜드 승부** — GenRank.com의 주간 AI 추천 랭킹을 카드 배틀 게임으로 바꾼 웹 게임입니다.
-화면에 나오는 모든 브랜드 카드·점수·순위·격차는 **GenRank.com API v2의 실제 응답**으로만 만들며, 카드의 점수가 곧 전투력이자 데미지가 됩니다.
+**매주 월요일 아침, 내 업종·경쟁 브랜드의 AI 추천 판도를 1분 만에** — GenRank.com 주간 AI 추천 랭킹(실응답)을 **「AI 추천 판도 이변 탐지기 × 1분 브리핑 × 5라운드 판도 대결」**로 바꾼 웹 도구입니다.
+
+화면에 나오는 모든 브랜드·점수·순위·지난주 순위는 **GenRank.com API v2의 실제 응답** 그대로이며, 격차·격차율·점유율·판정·변동·추격 난이도는 그 응답의 숫자에서 **자동 계산한 파생 지표**입니다. 지어낸 수치·예시 데이터·코드에 박아 둔 점수는 없습니다.
 
 - 제작: **존킴(Johnkim)**
-- 출품: **GenRank.com 개발·영상 공모전 2027 — 개발 트랙**
+- 출품: **GenRank.com 개발·영상 공모전 2027 — 개발 트랙** (참가 번호 1150, 예선 통과 40.2/80 → v2.0로 AI 심사평 6축 전면 반영)
 - 배포(GitHub Pages): `https://startupinsight108-pixel.github.io/ondarmi-rank-battle/` *(저장소 `main` 브랜치 루트를 그대로 정적 서빙 — canonical·og:url·sitemap·robots 모두 이 주소 기준)*
 - 저장소: `https://github.com/startupinsight108-pixel/ondarmi-rank-battle`
-- 데이터: **출처: GenRank.com** · 측정 주 **2026-12-27** (이전 주 2026-12-20) · 방법론 v7.3 · 수집 2026-12-31
+- 데이터: **출처: GenRank.com** · 측정 주 **2026-12-27** (이전 주 2026-12-20) · 방법론 v7.3 · 수집 2026-12-31 · API 호출 22건
 
-![첫 화면](docs/screenshots/01_title.jpg)
+![공유 이미지](assets/og/og-cover.png)
 
-## 무엇을 하는 게임인가
+---
+
+## 1. 누구를 위한, 언제 쓰는 도구인가 — 타깃과 순간
 
 | | 내용 |
 | --- | --- |
-| 카테고리 | 20개 (전체 657개 중 게임용 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
-| 모드 1 · 5라운드 대장전 | 체력 100으로 시작해 무작위 5개 카테고리에서 카드 대결. 매 라운드 전술(「기세 몰기」/「방어 예측」)을 고르고, 공개된 3장 중 1장을 골라 라이벌의 비공개 카드와 실제 점수로 충돌 → 점수 차가 데미지 |
-| 모드 2 · 도전! 카테고리 선택전 | 카테고리를 고르면 상위 15개 중 두 브랜드가 나옴 → AI 6곳 종합 점수가 더 높은 쪽을 5문제 동안 맞히기 (하트 3개) |
-| 근거 표시 | 모든 대결 결과에 양쪽 브랜드의 실제 점수·순위·격차, "왜 이겼는지/졌는지", GenRank.com 카테고리·브랜드 원문 링크, 측정 주 표시 |
-| 등급 | 108성 호걸 등급 6단계 (천강성·급시우 ~ 지살성·금모호) · 결과 공유 문구 복사 · 다시 도전 |
+| **타깃** | AI 답변에 자기 브랜드·업종이 얼마나 오르는지 매주 봐야 하는 **소상공인 · 마케터** |
+| **순간** | **매주 월요일 오전** — 주말 사이 갱신된 GenRank.com 측정 주(일요일 시작)를 열고, **내 업종·경쟁 브랜드의 AI 추천 판도를 1분 만에 확인**해 이번 주 홍보 전략을 정하는 순간 |
+| **1분 코스** | ① 내 업종 1분 판도 보기 → ② 이번 주 AI 이변 TOP 확인 → ③ 필요하면 5라운드 판도 대결로 감각 점검 → 결과에서 **북마크 · 1분 브리핑 문구 복사 · 상세 비교 · GenRank 원문 확인** |
+| **재방문 이유** | 내 브랜드 북마크·관심 업종이 홈 상단에 고정되고, 다음 주 측정이 들어오면 **저장 점수 → 지금 점수 변화**와 **주간 점검 스탬프 연속 주 수**가 여기서 바로 보입니다 |
 
-### 5라운드 대장전 규칙
+첫 화면(`index.html`)에는 설명을 읽지 않아도 바로 누를 수 있는 **3대 즉시 액션**이 스크롤 없이 보입니다 (데스크톱 1280×720·모바일 390×844 자동 검증).
 
-1. 매 라운드 실제 카테고리 하나가 열리고, 상위 15장 중 4장을 뽑아 플레이어에게 3장 공개·라이벌에게 1장 비공개 배정 (1~4위 1장, 5~8위 1장, 9~15위 2장 보장).
-2. **전술 선택** — 「기세 몰기」: 이기면 데미지 ×1.5, 지면 피해 ×1.25 / 「방어 예측」: 이기면 데미지 ×0.8, 지면 피해 ×0.5, 져도 연승 유지.
-3. 공개된 3장 중 1장을 고르면 라이벌 카드와 동시 공개, 실제 `score` 비교.
-4. **데미지** = `6 + 34 × (승자 점수 − 패자 점수) ÷ 4장 중 최고점` (6~40) × 크리티컬(승자 점수 ≥ 패자 점수 × 2 → ×1.5) × 연승 콤보(2연승부터 +10%, 최대 +30%) × 전술 배율 (최종 상한 60).
-5. 5라운드 종료 시 체력이 높은 쪽 승리, 어느 한쪽 체력 0이면 즉시 KO. 체력 동점이면 크리티컬→최고 연승 순, 그래도 같으면 무승부.
+| 즉시 액션 | 하는 일 |
+| --- | --- |
+| **① 내 업종 1분 판도 보기** | 업종 고르기(20개, 업종·브랜드 검색) → 1분 판도 브리핑 화면 |
+| **② 이번 주 AI 이변 TOP** | 첫 화면 아래 '이번 주 AI 이변 TOP 5'로 바로 이동 |
+| **③ 5라운드 판도 대결** | 실제 점수 카드로 5라운드 대결 → 결과에서 바로 이어 할 일 |
 
-![배틀](docs/screenshots/02_battle.jpg)
-![라운드 결과](docs/screenshots/03_reveal.jpg)
-![최종 결과](docs/screenshots/04_result.jpg)
+![첫 화면](docs/screenshots/01_title.jpg)
 
-## 핵심 기능
+---
 
-- **실데이터 카드 배틀**: 카드·점수·순위·데미지가 전부 `data/genrank_snapshot.json`(GenRank.com API v2 실응답)에서 계산됩니다. 코드에 박아 둔 점수나 예시 데이터는 없습니다.
-- **정적 생성 + 검색 노출**: `scripts/build_pages.py`가 `index.html`, `cat/{key}/index.html`(20개), `brand/{id}/index.html`(292개), `sitemap.xml`(313 URL), `robots.txt`를 만듭니다. JS 없이도 카테고리·브랜드·실제 점수가 첫 HTML에 들어 있습니다.
-- **GenRank.com 연결**: 카드·결과 패널·정적 페이지마다 해당 GenRank.com 카테고리/브랜드 원문으로 새 창 링크(`target="_blank" rel="noopener"`), 데이터 옆에 측정 주 표기.
-- **오류 처리**: 스냅샷 `fetch` 실패·JSON 오류·빈 데이터 시 친절한 오류 화면 + "다시 시도" 버튼.
-- **주간 자동 갱신**: `.github/workflows/refresh-genrank.yml` — 매주 월요일 09:00 KST(00:00 UTC)에 API 재수집 → 정적 페이지 재빌드 → 커밋. (워크플로 템플릿은 `docs/github-workflows/refresh-genrank.yml`에 있으며, 아래 "데이터 갱신 방법"의 한 줄로 저장소에 추가합니다.)
-- **모바일 대응**: 1280×720과 390×844에서 실제 클릭으로 5라운드 완주 검증.
+## 2. 이번 주(2026-12-27) 새로 찾은 사실 — 실제 응답에서 자동 계산
 
-![카테고리 페이지](docs/screenshots/06_category.jpg)
+새 수치를 지어내지 않았습니다. 모두 `data/genrank_snapshot.json`의 `score` · `rank` · `previous_rank`에서 계산했고, 계산식은 `scripts/insights.py` 한 곳에 있습니다. 아래 값은 `data/insights.json`에 그대로 들어 있으며 정적 HTML과 브라우저 JS가 **같은 파일**을 읽습니다.
 
-## 사용한 GenRank.com API v2 경로
+**이번 주 헤드라인 (자동 생성 4줄)**
+- 가장 치열한 1위 경쟁 — **커피**: 스타벅스 79.18점 vs 모모스커피 79.14점, 단 **0.04점(0.1%) 차** → 혼전
+- 가장 굳건한 1위 — **스터디카페 및 독서실**: Jaksim Study Cafe가 2위 르하임스터디카페를 **121.91점(49.5%)** 앞섬 → 독주
+- 상위 3개 독식 — **편의점**: 상위 3개(CU · GS25 · 세븐일레븐)가 상위 15개 점수의 **78.1%** → 독주
+- 이번 주 최대 상승 — **카누 마일드 로스트 아메리카노(커피)**: 지난주 27위 → 이번 주 13위 **▲14**
 
-Base URL: `https://www.genrank.com/api/v2` · 인증: `Authorization: Bearer $GENRANK_API_KEY` · 언어: `language=ko`
-실제 호출은 **3개 경로, 총 22회**입니다 (일일 한도 1,000건 중 22건).
+**판정 분포**: 독주 11 · 경합 6 · 혼전 3 (평균 격차율 20.3%, 평균 상위 3개 점유율 39.8%)
+**주간 변동**: 상승 84곳 · 하락 70곳 · 변동 없음 130곳 · 신규 진입 1곳(배달의민족 B마트, 쇼핑 앱 12위) — 편의점 업종은 지난주 순위 자체가 없어(이번 주 첫 측정) 변동에서 제외하고 화면에 그렇게 적었습니다.
+
+**급상승 TOP 5**: 카누 마일드 로스트 아메리카노 ▲14(커피 27→13) · 셀프 사진관 ▲13(사교 활동 27→14) · 브라질 산토스 ▲11(커피 25→14) · 스플렌더 ▲9(사교 활동 22→13) · 스타벅스 하우스 블렌드 ▲7(커피 15→8)
+**급하락 TOP 5**: 아르페지오 ▼6(커피 9→15) · 풀리오 목 어깨 두드림 마사지기 V3 ▼5(마사지 6→11) · 푸른 상자 2기 ▼5(애니 10→15) · 프릳츠 ▼4(커피 3→7) · 세라젬 마스터 V9 ▼4(마사지 9→13)
+
+### 20개 업종 1분 판도 (측정 주 2026-12-27)
+
+| 업종 | 1위 (점수) | 2위 (점수) | 1·2위 격차 | 격차율 | 상위 3개 점유율 | 판정 |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| 스터디카페 및 독서실 | Jaksim Study Cafe (246.39) | 르하임스터디카페 (124.48) | 121.91 | 49.5% | 46.9% | **독주** |
+| 고양이 | 랙돌 (263.84) | 메인쿤 (141.23) | 122.61 | 46.5% | 37.7% | **독주** |
+| K-Pop | 방탄소년단 (366.94) | 블랙핑크 (224.06) | 142.88 | 38.9% | 39.3% | **독주** |
+| AI 및 자동화 | ChatGPT (1,101.74) | Claude (698.98) | 402.76 | 36.6% | 47.5% | **독주** |
+| 애니메이션 시리즈 | 강철의 연금술사: BROTHERHOOD (141.70) | 진격의 거인 (애니메이션) (96.27) | 45.43 | 32.1% | 32.3% | **독주** |
+| 쇼핑 앱 및 오픈마켓 | 쿠팡 (223.10) | 무신사 (155.62) | 67.48 | 30.2% | 30.5% | **독주** |
+| 사교 활동 | 보드게임 카페 (70.81) | 방탈출 (50.62) | 20.19 | 28.5% | 39.4% | **독주** |
+| 웹 브라우저 | Google Chrome (298.65) | Brave (233.64) | 65.01 | 21.8% | 51.9% | **독주** |
+| 음식 배달 및 밀키트 | 컬리 (Kurly) (130.58) | 배달의민족 (102.96) | 27.61 | 21.1% | 32.8% | **독주** |
+| 외식 프랜차이즈 | 맘스터치 (114.05) | 버거킹 (90.47) | 23.59 | 20.7% | 24.9% | **독주** |
+| 중고거래 앱 | 번개장터 (211.16) | 당근 (173.81) | 37.35 | 17.7% | 49.7% | **경합** |
+| 카페 및 베이커리 | 컴포즈커피 (196.17) | 투썸 (169.81) | 26.36 | 13.4% | 33.4% | **경합** |
+| 국가 | 일본 (356.43) | 베트남 (315.76) | 40.67 | 11.4% | 47.0% | **경합** |
+| 편의점 | CU (437.36) | GS25 (389.95) | 47.41 | 10.8% | 78.1% | **독주** |
+| 식물 및 가드닝 | 산세베리아 (165.23) | 금전수 (147.81) | 17.42 | 10.5% | 35.6% | **경합** |
+| 마사지 및 리커버리 기기 | 바디프랜드 (97.71) | 코지마 (안마의자 브랜드) (92.60) | 5.11 | 5.2% | 37.8% | **경합** |
+| 강아지 | 푸들 (305.11) | 말티즈 (290.13) | 14.98 | 4.9% | 42.0% | **경합** |
+| K-드라마 | 갯마을 차차차 (112.28) | 오징어 게임 (107.47) | 4.81 | 4.3% | 26.8% | **혼전** |
+| 모바일 게임 | Roblox (168.85) | Genshin Impact (165.79) | 3.06 | 1.8% | 30.9% | **혼전** |
+| 커피 | 스타벅스 (79.18) | 모모스커피 (79.14) | 0.04 | 0.1% | 31.8% | **혼전** |
+
+---
+
+## 3. 인사이트 계산 공식 (전부 실제 응답의 숫자만 사용)
+
+| 지표 | 공식 | 화면 위치 | 구현 |
+| --- | --- | --- | --- |
+| 1·2위 격차 `gap12` | `score(1위) − score(2위)` (소수 둘째 자리 half-up) | 첫 화면 판도 지도·업종 인사이트·브리핑·업종/브랜드 페이지 | `scripts/insights.py` `compute()` → `data/insights.json` |
+| 격차율 `gap12_pct` | `gap12 ÷ score(1위) × 100` | 판도 게이지(0~50% 눈금)·배지·브리핑 | 〃 |
+| 상위 3개 점유율 `top3_share_pct` | `(1위+2위+3위 score) ÷ (상위 15개 score 합) × 100` | 판도 지도·업종 카드·브리핑 | 〃 |
+| 판정 `regime` | 격차율 **20% 이상** 또는 점유율 **50% 이상** → **독주** / 격차율 **5% 미만**이면서 점유율 **40% 미만** → **혼전** / 그 밖 → **경합** | 배지(독주·경합·혼전)·게이지 색 | 〃 (`GAP_DOMINANT=20, TOP3_DOMINANT=50, GAP_CLOSE=5, TOP3_CLOSE=40`) |
+| 주간 변동 `delta` | `previous_rank − rank` (양수 = 상승) · `previous_rank`가 없으면 '신규' | 이변 TOP 5·업종 변동 목록·브리핑·브랜드 페이지 | 〃 |
+| 추격 난이도 `gap_to_above` | `score(바로 위 순위) − score(해당)` | 업종 표 '추격 격차' 열·브리핑 2~6위·브랜드 페이지 | 〃 |
+| 1위 대비 비율 `pct_of_leader` | `score(해당) ÷ score(1위) × 100` | 추격 난이도 옆·브랜드 페이지 | 〃 |
+
+- **단일 출처**: `python3 scripts/insights.py`(또는 `build_pages.py`)가 스냅샷에서 `data/insights.json`을 만들고, 정적 HTML은 Python으로, 게임 화면은 같은 JSON을 `fetch`해 **같은 숫자·같은 문장**을 표시합니다. 두 값이 어긋나면 Playwright 검증이 실패합니다.
+- **같이 검증하는 것**: 브리핑·표·브랜드 페이지의 점수는 스냅샷 원값과 소수 둘째 자리까지 대조합니다(반올림 규칙 Python·JS 동일: 소수 셋째 자리 half-up).
+- **한계(솔직 표기)**: 데이터는 각 업종 **상위 15개**만 포함합니다. 그래서 순위 변동은 상위 15개 안에서 관측된 것만 셉니다(상위 15 밖으로 빠진 브랜드의 하락은 보이지 않음 — 첫 화면 `#movers` 각주에 명시). 편의점 업종은 지난주 `previous_rank`가 전부 비어 있어 변동을 계산하지 않고 "이번 주 처음 측정"이라고 표시합니다.
+
+---
+
+## 4. 핵심 기능
+
+### ① 내 업종 1분 판도 브리핑 (`?mode=brief&cat={key}`)
+
+업종을 고르면 한 화면에: 판정 배지 + 자동 생성 인사이트 문장 · 1·2위 격차·격차율 · 상위 3개 점유율 · 판정 규칙 · **0~50% 격차 게이지(순수 CSS)** · 1위 vs 2위 카드(각각 `brand/{id}/` 페이지와 GenRank.com 원문 링크) · **추격 난이도 2~6위** · **이번 주 변동 목록** · **1분 브리핑 문구 복사** · **관심 업종 저장** · **바로 이어서 할 일** 패널.
+
+1분 브리핑 문구 예 (실제 생성값):
+
+```
+[2026-12-27 기준] 커피 AI 추천 판도 — 1위 스타벅스 79.18점, 2위 모모스커피 79.14점 (격차 0.04점 · 1위의 0.1%, 판정 '혼전'). 상위 3개 점유율 31.8%. 이번 주 변동: 상승 8곳 · 하락 3곳 (출처: GenRank.com https://www.genrank.com/ko-kr/c/products-food-coffee) 더 보기: https://startupinsight108-pixel.github.io/ondarmi-rank-battle/cat/products-food-coffee/
+```
+
+### ② 이번 주 AI 이변 TOP 5 (첫 화면 `#movers`, 정적 HTML)
+
+급상승 5 · 급하락 5. 각 행마다 브랜드 페이지 · 업종 페이지 · **GenRank.com 브랜드 원문 링크** · **업종 원문 링크** · 측정 주 · 점수가 함께 있습니다. JS 없이도 첫 HTML에 그대로 들어 있습니다.
+
+### ③ 독주 vs 춘추전국 판도 지도 (첫 화면 `#landscape`, 정적 HTML)
+
+20개 업종을 격차율 큰 순으로 정렬해, 순수 CSS 게이지(왼쪽부터 혼전 0~5% · 경합 5~20% · 독주 20~50% 구간, 마커 = 이번 주 격차율)와 판정 배지, 1위 브랜드·점수, 상위 3개 점유율, **GenRank 원문 링크 + 측정 주**를 한 줄에 보여 줍니다.
+
+### ④ 20개 업종 1분 인사이트 (첫 화면 `#industries`, 정적 HTML)
+
+업종마다 상위 3개(이름·점수) + 판정 배지 + 자동 생성 인사이트 문장 + `출처: GenRank.com · 측정 주 2026-12-27` + 1분 판도 브리핑 링크 + 업종 원문 링크 + 1위 브랜드 페이지 + 격차·추격 표 링크.
+
+### ⑤ 5라운드 판도 대결 (`?mode=battle`) — v1 엔진 유지 + v2 확장
+
+체력 100으로 시작해 무작위 5개 업종에서 카드 대결. 매 라운드 전술(「기세 몰기」/「방어 예측」)을 고르고, 공개된 3장 중 1장을 골라 라이벌의 비공개 카드와 실제 점수로 충돌합니다. 데미지 = `6 + 34 × (승자 점수 − 패자 점수) ÷ 4장 중 최고점` (6~40) × 크리티컬(승자 점수 ≥ 패자 점수 × 2 → ×1.5) × 연승 콤보(2연승부터 +10%, 최대 +30%) × 전술 배율 (최종 상한 60).
+v2에서는 라운드 배너·결과 패널에 **그 업종 판세 한 줄**(판정 배지 + 격차 + 점유율 + 1위)이 붙고, 최종 결과 화면에 **바로 이어서 할 일** 패널이 붙습니다.
+
+### ⑥ 도전! 카테고리 선택전 (`?mode=duel`, 5문제) — 유지
+
+업종을 고르면 상위 15개 중 두 브랜드가 나오고 AI 6곳 종합 점수가 더 높은 쪽을 5문제 동안 맞힙니다(하트 3개). 결과 화면에 같은 **바로 이어서 할 일** 패널이 붙습니다.
+
+### ⑦ 바로 이어서 할 일 (대전 결과 · 퀴즈 결과 · 1분 판도 브리핑 화면 하단)
+
+감점 사유였던 "결과를 보고 다음에 할 일이 뚜렷하지 않음"을 위해, 세 화면 모두 같은 3칸 패널을 둡니다.
+
+| 칸 | 내용 |
+| --- | --- |
+| ① 내 브랜드 북마크 저장 | 결과에 나온 브랜드(대전 = 내 카드·라이벌 카드 / 퀴즈·브리핑 = 해당 업종 브랜드)를 한 번에 북마크. 홈 '내 브랜드 북마크'에 쌓이고 다음 주에 점수 변화가 표시됩니다 |
+| ② 1분 브리핑 문구 원클릭 복사 | 측정 주·실제 점수·격차·판정·점유율·업종 원문 URL·상세 페이지 URL이 들어간 문구를 복사(`navigator.clipboard`, 막히면 `execCommand` 폴백, 결과 문구를 상태로 안내) |
+| ③ 상세 비교 · 원문 확인 · 다른 업종 비교 | 해당 업종 `cat/{key}/` 격차·추격 표, 브랜드 `brand/{id}/` 페이지, GenRank.com 업종·브랜드 원문(새 창 `noopener`), '다른 업종 바로 비교하기'(브리핑 업종 고르기로 이동) |
+
+### ⑧ 재방문 장치 (localStorage — 이 브라우저에만 저장)
+
+- **내 브랜드 북마크**: 저장 시점의 점수·측정 주를 기억 → 홈 `#bookmarks`에서 `저장 79.18점 (2026-12-27 주)` / `지금 79.18점` / `변동 없음`(또는 ▲·▼ 변화)과 지난주 대비 순위 변동(▲2 등)을 표시. 상단 `내 브랜드 북마크 N곳`이 홈 `#bookmarks` 바로가기.
+- **관심 업종**: 브리핑 화면의 `이 업종을 관심 업종으로 저장` → 홈 북마크 패널 맨 위에 칩으로 고정, 업종 고르기 목록에서 관심 업종이 먼저 나옵니다.
+- **주간 점검 스탬프**: 측정 주별 확인 기록. 브리핑을 열거나 대결·선택전을 끝내면 자동으로, 또는 홈의 `이번 주 점검 스탬프 찍기`로 찍힙니다. 최근 6주 칩 + **연속 확인 주 수**(예: `연속 1주 점검 중`). 2026-12-20 같은 이전 주 기록이 있으면 연속 주가 이어집니다.
+- `localStorage`가 막힌 브라우저(시크릿 모드 등)에서도 오류 없이 동작합니다(저장만 건너뜀).
+
+### ⑨ GenRank.com 연결 — 데이터 옆마다 원문 링크 + 측정 주
+
+| 화면 | 원문 링크 | 측정 주 표기 |
+| --- | --- | --- |
+| 첫 화면 상단바·히어로 하단 | GenRank.com → `https://www.genrank.com/ko-kr` | `출처: GenRank.com · 2026-12-27 주 측정` |
+| 이변 TOP 5 (10행) | 행마다 브랜드 `…/ko-kr/e/{slug}` + 업종 `…/ko-kr/c/{key}` | 행마다 `출처: GenRank.com · 2026-12-27` |
+| 판도 지도 (20행) | 행마다 업종 `…/ko-kr/c/{key}` (링크 글자에 날짜 표기) | `GenRank 원문 · 2026-12-27` |
+| 업종 인사이트 20개 | 업종 `…/ko-kr/c/{key}` | `출처: GenRank.com · 측정 주 2026-12-27` |
+| 내 브랜드 북마크 | 브랜드 `…/ko-kr/e/{slug}` | 행마다 `측정 주 2026-12-27` |
+| 1분 판도 브리핑 | 1위·2위 브랜드 원문 2 + 업종 원문 2 | 머리·푸터 `측정 주 2026-12-27` |
+| 대결 라운드 결과 | 3개(내 카드·라이벌 카드·업종) | 결과 패널 하단 |
+| 대전/퀴즈 최종 결과 | 라운드별 3개씩 + 이어 할 일의 업종 원문 | 라운드마다·헤더 |
+| 업종 페이지 `cat/{key}/` | 표 15행 브랜드 원문 + 1위·업종 원문 | 머리·표 안내·푸터 |
+| 브랜드 페이지 `brand/{id}/` | 브랜드 원문 + 업종 원문 | 머리·블록 |
+
+모든 원문 링크는 새 창(`target="_blank" rel="noopener"`)으로 열리고, 페이지 어딘가에 `출처: GenRank.com`과 `측정 주 2026-12-27`이 빠지지 않습니다.
+
+### ⑩ 안정성 — 로딩 · 느린 응답 · 8초 타임아웃 · 빈 결과 · 실패
+
+| 상태 | 실제 동작 | 문구 |
+| --- | --- | --- |
+| 로딩 | 데이터 요청 직후 첫 화면 액션 아래 상태 줄에 스피너 | `잠시만요, 측정 데이터를 불러오고 있어요…` + `8초가 지나도 응답이 없으면 다시 시도 버튼을 보여드릴게요.` |
+| 느린 응답 (4초 초과) | 같은 자리에 경고색 테두리로 교체 | `평소보다 조금 느려요. 잠시만 더 기다려 주세요…` |
+| 타임아웃 (8초) | `AbortController`로 요청 중단 → 오류 화면 + `[다시 시도]` | `응답이 8초 넘게 걸려 요청을 멈췄어요. 네트워크 연결이나 데이터 파일을 불러오지 못했어요.` |
+| 네트워크·파일 실패 | 오류 화면 + `[다시 시도]` + `이번 주 판도 정적 목록 보기`(앵커 `#rankings`) + 업종 페이지 링크. **JS가 실패해도 첫 HTML의 정적 두루마리(이변·판도 지도·업종 20개)는 그대로 보입니다** | `네트워크 연결이나 데이터 파일을 불러오지 못했어요.` |
+| 빈 결과 | 업종 고르기 검색창에 맞는 업종·브랜드가 없을 때(실코드 경로) | `선택한 조건에 맞는 브랜드가 없어요.` + `다른 카테고리를 골라 주세요.` + `[검색 초기화]` |
+| 선택전 빈 문제 | 카테고리에 점수가 다른 두 브랜드가 없을 때(방어 코드) | 같은 빈 결과 패널 + `[다른 카테고리 고르기]` |
+
+`?debug=empty` 같은 숨은 쿼리 없이, 실제 검색 입력과 실제 `fetch` 실패로만 상태가 나타납니다. Playwright가 `route.abort()`(실패), 응답 없는 `route`(8초 타임아웃), 4.6초 지연(느림), 검색 `zzzz없는브랜드`(빈 결과)를 각각 실제로 만들어 확인합니다.
+
+### ⑪ 검색 노출 10/10 구조 유지
+
+`index.html` + `cat/{key}/index.html`(20) + `brand/{id}/index.html`(292) = **정적 HTML 313개**, `sitemap.xml` 313 URL, `robots.txt`(`Allow: /`, noindex 없음), 페이지별 고유 `title`·`meta description`·`canonical`·`og:image`·`og:title`·JSON-LD, `.nojekyll`, 모든 정규 URL은 `github.io` 기준입니다. JS 없이도 20개 업종의 인사이트 문장·실제 점수·원문 링크가 첫 HTML에 들어 있습니다.
+
+---
+
+## 5. 사용한 GenRank.com API v2 경로 — 3개 경로 · 22회
+
+Base URL: `https://www.genrank.com/api/v2` · 인증: `Authorization: Bearer $GENRANK_API_KEY`(환경 변수로만) · 언어: `language=ko`
+실제 호출은 **3개 경로, 총 22회**입니다 (일일 한도 1,000건 중 22건). v2.0은 **추가 API 호출 없이** 이미 수집한 실제 응답만으로 인사이트를 계산합니다.
 
 | 메서드 · 경로 | 호출 수 | 쓰임 |
 | --- | ---: | --- |
 | `GET /categories?language=ko&limit=1000` | 1 | 전체 657개 카테고리 목록 → 게임용 20개 선정 |
 | `GET /runs?language=ko` | 1 | 주간 측정 회차 확인 (최신 2026-12-27) |
-| `GET /categories/{key}/rankings?language=ko` | 20 | 카테고리별 랭킹(상위 50위 응답) → 상위 15위를 카드로 저장 |
+| `GET /categories/{key}/rankings?language=ko` | 20 | 업종별 랭킹(상위 50위 응답) → 상위 15위를 카드로 저장 |
 
-게임에 넣은 카테고리 key 20개:
-`places-cafes` · `products-food-coffee` · `services-restaurant-brands` · `services-retail-convenience` · `services-food` · `software-ecommerce-shopping` · `software-ecommerce-secondhand` · `content-tv-kdramas` · `content-music-kpop` · `content-tv-anime` · `content-gaming-mobile` · `software-ai` · `software-os-browsers` · `animals-dogs` · `animals-cats` · `animals-plants` · `places-study-cafes` · `places-travel-countries` · `activities-social` · `products-health-massage`
+업종 key 20개: `places-cafes` · `products-food-coffee` · `services-restaurant-brands` · `services-retail-convenience` · `services-food` · `software-ecommerce-shopping` · `software-ecommerce-secondhand` · `content-tv-kdramas` · `content-music-kpop` · `content-tv-anime` · `content-gaming-mobile` · `software-ai` · `software-os-browsers` · `animals-dogs` · `animals-cats` · `animals-plants` · `places-study-cafes` · `places-travel-countries` · `activities-social` · `products-health-massage`
+
+브라우저(게임 화면)가 읽는 파일은 정적 파일 2개뿐입니다: `data/genrank_snapshot.json`(API 응답 스냅샷) · `data/insights.json`(그 응답에서 자동 계산한 파생 지표). 브라우저에서 GenRank API를 직접 호출하지 않습니다.
 
 스냅샷 필드: `source`, `endpoints_used`, `api_call_count`, `fetched_at`, `week_start`, `previous_week`, `methodology_version`, `categories[{key, name_ko, name_en, level, total, questions, url, rankings[{id, slug, name, rank, score, previous_rank, url}]}]`.
 
-## 데이터 갱신 방법
+---
+
+## 6. 데이터 갱신·빌드 방법
 
 ```bash
 export GENRANK_API_KEY="..."          # 환경 변수로만 전달 (파일·저장소에 기록 금지)
 python3 scripts/fetch_genrank.py      # data/genrank_snapshot.json 갱신 (22콜)
-python3 scripts/build_pages.py        # index.html · cat/* · brand/* · sitemap.xml · robots.txt 재생성
+python3 scripts/build_pages.py        # insights.json 계산 + index.html · cat/* · brand/* · sitemap.xml · robots.txt 재생성
 python3 scripts/make_og.py            # (선택) assets/og/og-cover.png 재생성
+python3 tests/verify_playwright.py    # 실제 클릭 검증 223개 검사
 ```
 
-GitHub Actions로 자동 갱신하려면: ① GitHub 웹에서 `Add file → Create new file`로 경로 `.github/workflows/refresh-genrank.yml`을 만들고 `docs/github-workflows/refresh-genrank.yml` 내용을 그대로 붙여 커밋 → ② 저장소 `Settings → Secrets and variables → Actions`에 `GENRANK_API_KEY` 등록 → ③ Actions 탭에서 `Refresh GenRank data`를 한 번 실행해 확인합니다. 이후 매주 월요일 09:00 KST에 자동 실행됩니다. *(연결된 GitHub App 토큰에 `workflows` 권한이 없어 워크플로 파일은 템플릿으로 두었습니다.)*
+- `scripts/insights.py`만 따로 실행하면 `data/insights.json`만 다시 계산합니다(네트워크 불필요).
+- GitHub Actions 자동 갱신 템플릿은 `docs/github-workflows/refresh-genrank.yml` (매주 월요일 09:00 KST). 저장소 `Settings → Secrets and variables → Actions`에 `GENRANK_API_KEY`를 두고, 워크플로를 `.github/workflows/`에 추가하면 스냅샷·인사이트·정적 페이지를 함께 다시 만듭니다.
 
-## 로컬 실행
-
-정적 사이트입니다. 저장소 루트에서 간단히 서버를 띄워 엽니다.
+### 로컬 실행
 
 ```bash
 python3 -m http.server 8000
-# 브라우저에서 http://localhost:8000/index.html
-# 딥링크 예: http://localhost:8000/index.html?cat=places-cafes&mode=duel
+# http://localhost:8000/index.html
+# 1분 판도:  http://localhost:8000/index.html?mode=brief&cat=products-food-coffee
+# 5라운드:   http://localhost:8000/index.html?mode=battle
+# 선택전:    http://localhost:8000/index.html?cat=places-cafes&mode=duel
 ```
 
-### 검증 (Playwright)
+### 검증 (Playwright — 실제 클릭 223개 검사, 실패 0)
 
 ```bash
-python3 tests/verify_playwright.py    # 데스크톱 1280×720 · 모바일 390×844 · 오류 화면까지 117개 검사
-# 결과: verify/report.json, verify/rb_*.png
+python3 tests/verify_playwright.py
+# 결과: verify/report.json · verify/v2_home_1280.png · verify/v2_insight_result_1280.png · verify/v2_home_mobile_390.png · verify/rb_*.png
 ```
 
-## 디렉터리 구조
+검증 범위: 데스크톱 1280×720 / 모바일 390×844 가로 넘침 0 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0 · 첫 화면 3대 액션 뷰포트 안 · 이변 10행·판도 지도 20행·업종 20개 각각 원문 링크와 측정 주 · 인사이트 수치(0.04점·0.1%·31.8%·혼전, 26.36·13.4%·33.4%·경합, 추격 0.04점 부족·99.9%, 2위 26.36점 부족·86.6%) 스냅샷 대조 · 북마크·관심 업종·스탬프 localStorage 및 새로고침 유지 · 5라운드 완주 → 결과 → 이어서 할 일 · 선택전 · 딥링크 3종 · 업종·브랜드 페이지 · 빈 검색 / 실패 / 타임아웃 / 느린 응답 상태 UI.
+
+---
+
+## 7. 디렉터리 구조
 
 ```
-index.html                 게임 본체 + JS 없이도 읽히는 정적 랭킹 미리보기 (빌드 산출물)
-cat/{key}/index.html       카테고리별 정적 랭킹 페이지 20개 (빌드 산출물)
-brand/{id}/index.html      브랜드별 정적 페이지 292개 (빌드 산출물)
-data/genrank_snapshot.json GenRank.com API v2 수집 스냅샷 (측정 주 2026-12-27)
-assets/css/game.css        한지·먹빛·주홍·금박 스타일
-assets/js/game.js          게임 로직 (5라운드 대장전 · 카테고리 선택전)
-assets/chars/*.webp        온닮이 캐릭터 6장 (자체 자산 · MIT 제외)
-assets/og/og-cover.png     1200×630 공유 이미지
-scripts/fetch_genrank.py   API 수집 스크립트
-scripts/build_pages.py     정적 HTML·sitemap·robots·_headers 빌드
-scripts/make_og.py         OG 이미지 생성
-docs/PROPOSAL.md           출품 기획서 (PDF는 별도)
-docs/screenshots/          README·기획서용 스크린샷
-tests/verify_playwright.py 실제 클릭 검증 스크립트
+index.html                     v2.0 본체 + JS 없이도 읽히는 1분 판도 두루마리 (빌드 산출물)
+cat/{key}/index.html           업종별 정적 페이지 20개 — 1분 판도 카드·추격 격차 열·이번 주 변동 (빌드 산출물)
+brand/{id}/index.html          브랜드별 정적 페이지 292개 — 순위·추격 난이도·변동·원문 링크 (빌드 산출물)
+data/genrank_snapshot.json     GenRank.com API v2 수집 스냅샷 (측정 주 2026-12-27, 실응답)
+data/insights.json             실제 응답에서 자동 계산한 파생 지표 (격차·점유율·판정·변동·추격)
+assets/css/game.css            한지·먹빛·주홍·금박 스타일 + v2 판도 게이지·브리핑·이어 할 일
+assets/js/game.js              v2 로직 (1분 브리핑·이변·북마크·스탬프·상태 UI·대결·선택전)
+assets/chars/*.webp            온닮이 캐릭터 6장 (자체 자산 · MIT 제외)
+assets/og/og-cover.png         1200×630 공유 이미지 (v2.0 문구)
+scripts/insights.py            스냅샷 → 파생 지표 계산 (단일 출처)
+scripts/fetch_genrank.py       API 수집 스크립트
+scripts/build_pages.py         정적 HTML·insights.json·sitemap·robots·_headers 빌드
+scripts/make_og.py             OG 이미지 생성
+docs/PROPOSAL.md               출품 기획서 (v2.0 변경점 섹션 포함)
+docs/screenshots/              README·기획서용 스크린샷
+tests/verify_playwright.py     실제 클릭 검증 스크립트 (223 검사)
 docs/github-workflows/refresh-genrank.yml  주간 자동 갱신 워크플로 템플릿
 ```
 
-## AI 도구 활용 범위 (솔직 명시)
+---
 
-- **기획·코드·디자인 보조**: AI 어시스턴트가 기획 정리, 프론트엔드 코드, 빌드 스크립트, 문서 편집을 도왔고, 제작자 존킴(Johnkim)이 확인·책임집니다.
-- **데이터**: 화면의 브랜드명·점수·순위·질문 수·카테고리 주소는 **GenRank.com API v2의 실제 응답만** 사용했습니다. 지어낸 수치·예시 데이터·고정 점수는 없습니다.
+## 8. 한계와 솔직한 주의
+
+- **상위 15개만 수집**: 순위 변동은 상위 15개 안에서 관측된 것만 셉니다. 상위 15 밖으로 빠진 브랜드의 하락은 첫 화면 각주에 그렇게 적었습니다.
+- **지난주 순위가 비어 있는 업종**: 편의점은 `previous_rank`가 전부 비어 있어(이번 주 첫 측정) 변동을 표시하지 않습니다.
+- **판정 임계값은 우리 규칙**: '독주·경합·혼전'은 GenRank.com의 공식 등급이 아니라 이 도구가 정한 규칙(20%·50%·5%·40%)이며, 화면·README·insights.json에 같은 문구로 공개했습니다.
+- **점수는 AI 추천 순위**: 품질·매출 순위가 아닙니다.
+- **북마크·스탬프는 이 브라우저에만**: 서버 계정이 없습니다(localStorage). 다른 기기와 동기화되지 않습니다.
+
+---
+
+## 9. AI 도구 활용 범위 (솔직 명시)
+
+- **기획·코드·디자인 보조**: AI 어시스턴트(피클 AI)가 기획 정리, 프론트엔드 코드, 빌드 스크립트, 문서 편집을 도왔고, 제작자 존킴(Johnkim)이 확인·책임집니다.
+- **데이터**: 화면의 브랜드명·점수·순위·지난주 순위·질문 수·카테고리 주소는 **GenRank.com API v2의 실제 응답만** 사용했습니다. 인사이트 수치도 그 응답에서 계산했으며 지어낸 값·예시 데이터·고정 점수는 없습니다.
 - **캐릭터 이미지**: 생성형 AI로 새로 만든 그림이 아니라 온기닮다가 보유한 기존 온닮이 수호전 캐릭터 자산 6장입니다.
-- **API 키**: 환경 변수·GitHub Secrets에만 저장하며 저장소·화면·문서 어디에도 값을 남기지 않습니다.
+- **API 키**: 환경 변수·GitHub Secrets에만 저장하며 저장소·화면·문서 어디에도 값을 남기지 않습니다(커밋 전 저장소 전체 grep 검증).
 
-## 데이터 출처와 공정성
+## 10. 데이터 출처와 공정성
 
-- **출처: GenRank.com** — 모든 페이지 하단·상단과 각 결과 패널에 표기합니다.
-- GenRank.com 점수는 AI 서비스 6곳(ChatGPT · 네이버 AI 브리핑 · 네이버 AI탭 · Claude · Gemini · 구글 AI 개요)의 답변에 브랜드가 언급된 정도를 정리한 **AI 추천 순위**입니다. 품질 순위나 판매 순위가 아니며, 게임은 "AI 6곳이 이 브랜드를 얼마나 앞세웠는가"로만 표현합니다.
-- 측정 주: **2026-12-27** (이전 주 2026-12-20) · 방법론 v7.3 · 데이터 기준일 2026-12-31.
+- **출처: GenRank.com** — 모든 페이지 상단·하단, 모든 데이터 섹션·결과 패널에 표기합니다.
+- GenRank.com 점수는 AI 서비스 6곳(ChatGPT · 네이버 AI 브리핑 · 네이버 AI탭 · Claude · Gemini · 구글 AI 개요)의 답변에 브랜드가 언급된 정도를 정리한 **AI 추천 순위**입니다. 품질 순위나 판매 순위가 아니며, 이 도구는 "AI 6곳이 이 브랜드를 얼마나 앞세웠는가"로만 표현합니다.
+- 측정 주: **2026-12-27** (이전 주 2026-12-20) · 방법론 v7.3 · 데이터 기준일 2026-12-31 · 원문 URL 규칙: 업종 `https://www.genrank.com/ko-kr/c/{key}` · 브랜드 `https://www.genrank.com/ko-kr/e/{slug}`.
 
-## 라이선스
+## 11. 라이선스
 
 코드와 문서는 **MIT License** ([LICENSE](LICENSE))입니다. 단, `assets/chars/*.webp` 캐릭터 자산은 온기닮다 소유로 MIT 라이선스에서 제외됩니다. GenRank.com 데이터의 권리는 GenRank.com에 있습니다.
