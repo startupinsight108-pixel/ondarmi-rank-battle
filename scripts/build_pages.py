@@ -21,7 +21,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_PATH = os.path.join(ROOT, "data", "genrank_snapshot.json")
-SITE_URL = "https://ondarmi-rank-battle.pages.dev"
+SITE_URL = "https://startupinsight108-pixel.github.io/ondarmi-rank-battle"
 
 esc = html.escape
 

@@ -5,7 +5,7 @@
 
 - 제작: **존킴(Johnkim)**
 - 출품: **GenRank.com 개발·영상 공모전 2027 — 개발 트랙**
-- 배포(Cloudflare Pages): `https://ondarmi-rank-battle.pages.dev` *(프로젝트 `ondarmi-rank-battle` · 업로드용 ZIP: `release/ondarmi-rank-battle-v1-cloudflare.zip`)*
+- 배포(GitHub Pages): `https://startupinsight108-pixel.github.io/ondarmi-rank-battle/` *(저장소 `main` 브랜치 루트를 그대로 정적 서빙 — canonical·og:url·sitemap·robots 모두 이 주소 기준)*
 - 저장소: `https://github.com/startupinsight108-pixel/ondarmi-rank-battle`
 - 데이터: **출처: GenRank.com** · 측정 주 **2026-12-27** (이전 주 2026-12-20) · 방법론 v7.3 · 수집 2026-12-31
 

@@ -21,8 +21,8 @@ date: "2026. 12. 31"
 | 수집 시각 | 2026-12-31 15:03 (KST) · API 호출 22건 |
 | 카테고리 | 20개 (전체 657개 중 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
 | 게임 모드 | ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 (2개) |
-| 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, Cloudflare Pages |
-| 라이브 주소(예정) | https://ondarmi-rank-battle.pages.dev |
+| 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, GitHub Pages |
+| 라이브 주소 | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
 | 저장소 | https://github.com/startupinsight108-pixel/ondarmi-rank-battle |
 
 > **왜 게임인가.** 공모전 안내가 "순위표를 다시 그린 대시보드가 아니라, 이 데이터로 이런 것도 되는구나 싶은 작품"을 찾습니다. 랭킹은 원래 순서를 매기는 것이고, 순서에는 위아래가 있습니다. 그 위아래를 **카드 배틀의 승패와 데미지**로 옮기면, 사용자는 "AI 6곳이 이 브랜드를 얼마나 앞세웠는가"를 숫자 표가 아니라 **한 판의 승부**로 몸으로 겪게 됩니다.
@@ -181,7 +181,7 @@ date: "2026. 12. 31"
 
 - 모든 페이지에 그 내용에 맞는 `<title>`, `<meta name="description">`, `og:title/description/image/url`, `twitter:card`, `canonical`을 넣습니다. 공유 그림은 `assets/og/og-cover.png`(1200×630, 한지·먹빛·금박) 1장을 공통으로 쓰되 페이지별 제목은 다르게 둡니다.
 - 빌드: `python3 scripts/build_pages.py`가 `data/genrank_snapshot.json`을 읽어 `index.html`, `cat/*/index.html`, `brand/*/index.html`, `sitemap.xml`, `robots.txt`, `_headers`를 생성합니다. **JS 없이도 카테고리·브랜드·점수가 첫 HTML에 들어 있습니다.**
-- 배포: Cloudflare Pages 프로젝트 `ondarmi-rank-battle` → https://ondarmi-rank-battle.pages.dev. 업로드용 ZIP `release/ondarmi-rank-battle-v1-cloudflare.zip`(5 MiB 미만 목표)에 `_headers`, `robots.txt`, `sitemap.xml`, `index.html`, `cat/*/index.html`, `data/`, `assets/`를 담습니다.
+- 배포: GitHub Pages(저장소 `main` 브랜치 루트를 그대로 정적 서빙) → https://startupinsight108-pixel.github.io/ondarmi-rank-battle/. `robots.txt`, `sitemap.xml`, `index.html`, `cat/*/index.html`, `data/`, `assets/`가 저장소 루트에 있습니다.
 - 소스: https://github.com/startupinsight108-pixel/ondarmi-rank-battle (공개, MIT — 캐릭터 자산 제외 명시).
 - 갱신: `.github/workflows/refresh-genrank.yml` — 매주 월요일 09:00 KST(00:00 UTC) 자동 실행 + 수동 실행 버튼. 워크플로 템플릿은 `docs/github-workflows/refresh-genrank.yml`에 두고 GitHub 웹 UI로 `.github/workflows/`에 추가합니다.
 
@@ -190,7 +190,7 @@ date: "2026. 12. 31"
 | 날짜 (KST) | 할 일 | 산출물 |
 | --- | --- | --- |
 | 12-31 (목) | API 데이터 수집(완료 22콜) · 기획서 v1(이 문서) · 게임 v1 구현 · Playwright 검증 · GitHub 공개 저장소 푸시 | `PROPOSAL.md`·PDF, `data/genrank_snapshot.json`, 게임 소스, 커밋 URL |
-| 12-31 ~ 01-02 | Cloudflare Pages 배포 및 라이브 주소 검증 | https://ondarmi-rank-battle.pages.dev |
+| 12-31 | GitHub Pages 배포 및 라이브 주소 검증(완료 · canonical·sitemap github.io 통일) | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
 | 01-02 ~ 01-05 | 시연 영상(30~60초) 제작 → YouTube 공개 업로드 | 영상 URL |
 | 01-05 ~ 01-08 | 소개 글 게시(SNS·커뮤니티), 저장소 스타·피드백 반영 | 소개 글 URL |
 | 01-08 ~ 01-11 | 최종 점검 후 **사용자 확인 → GenRank.com 공모전 최종 제출** (개발 트랙: 배포 주소 + GitHub 커밋 주소 + 영상 주소 + 작품 설명) | 접수 완료 |
@@ -198,7 +198,7 @@ date: "2026. 12. 31"
 | 01-15 | 인기상 집계(스타·포크·영상 반응) | — |
 | 01-19 | 결과 발표 | — |
 
-> **확인 후 집행 원칙.** 외부 공개 배포(Cloudflare Pages 업로드)·YouTube 공개 업로드·GenRank.com 최종 제출 버튼은 사용자 확인 뒤에만 진행합니다. 비용은 0원(Cloudflare Pages 무료, GitHub 공개 저장소 무료, API 호출 22건)을 유지합니다.
+> **확인 후 집행 원칙.** 외부 공개 배포·YouTube 공개 업로드·GenRank.com 최종 제출 버튼은 사용자 확인 뒤에만 진행합니다. 비용은 0원(GitHub Pages 무료, GitHub 공개 저장소 무료, API 호출 22건)을 유지합니다.
 
 # 8. AI 도구 활용 범위 (솔직 명시)
 

@@ -100,7 +100,7 @@ def main():
     d.text((x + 20, 479), badge, font=fb, fill=HANJI)
     d.text((x + bw + 62, 484), f"측정 주 {week} · 방법론 v{snap.get('methodology_version','')}", font=f(SANS, 21), fill=(196, 179, 143))
 
-    d.text((x, 552), "제작 존킴(Johnkim) · ondamri-rank-battle.pages.dev", font=f(SANS, 19), fill=(150, 132, 100))
+    d.text((x, 552), "제작 존킴(Johnkim) · startupinsight108-pixel.github.io/ondarmi-rank-battle", font=f(SANS, 19), fill=(150, 132, 100))
 
     # 붉은 인장
     seal = Image.new("RGBA", (96, 96), (0, 0, 0, 0))

@@ -24,7 +24,7 @@
     return a;
   };
 
-  const SITE = 'https://ondarmi-rank-battle.pages.dev';
+  const SITE = 'https://startupinsight108-pixel.github.io/ondarmi-rank-battle';
   const NUM = ['一', '二', '三'];
 
   const TACTICS = {

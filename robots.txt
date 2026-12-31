@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://ondarmi-rank-battle.pages.dev/sitemap.xml
+Sitemap: https://startupinsight108-pixel.github.io/ondarmi-rank-battle/sitemap.xml
