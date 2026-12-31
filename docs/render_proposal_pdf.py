@@ -300,7 +300,7 @@ def main() -> None:
 <body>
 {cover_html(meta)}
 <div class="content">{body}
-<div class="footnote">온닮이 랭크 대전 · GenRank.com 개발·영상 공모전 2027 개발 트랙 출품 기획서 v1.0 · 제작 존킴(Johnkim) · 데이터 출처: GenRank.com</div>
+<div class="footnote">온닮이 랭크 대전 · GenRank.com 개발·영상 공모전 2027 개발 트랙 출품 기획서 v2.0 · 제작 존킴(Johnkim) · 데이터 출처: GenRank.com</div>
 </div>
 </body></html>"""
     with open(HTML_PATH, "w", encoding="utf-8") as f:
