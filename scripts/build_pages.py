@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_PATH = os.path.join(ROOT, "data", "genrank_snapshot.json")
 INS_PATH = os.path.join(ROOT, "data", "insights.json")
 SITE_URL = "https://startupinsight108-pixel.github.io/ondarmi-rank-battle"
-VERSION = "v3.0"
+VERSION = "v3.1"
 GAUGE_MAX = 50.0  # 판도 게이지 눈금 최대(격차율 %)
 
 esc = html.escape
@@ -249,7 +249,7 @@ def build_root(snap: dict, ins: dict) -> str:
     extra = f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>'
 
     page = head(
-        f"온닮이 랭크 대전 v3.0 — 오늘 날씨 × AI 추천 코스 플래너 (GenRank.com × Open-Meteo)",
+        f"온닮이 랭크 대전 {VERSION} — 오늘 날씨 × AI 추천 코스 플래너 (GenRank.com × Open-Meteo)",
         desc,
         SITE_URL + "/",
         extra,
@@ -268,13 +268,13 @@ def build_root(snap: dict, ins: dict) -> str:
 </nav>
 
 <main id="main">
-  <!-- ① v3.0 첫 화면: 오늘 날씨 × AI 추천 코스 플래너 (히어로·1순위 플로우) -->
+  <!-- ① v3.1 첫 화면: 오늘 날씨 × AI 추천 코스 플래너 (히어로·1순위 플로우) -->
   <section id="screen-title" class="screen planner-screen" aria-labelledby="gameTitle">
     <div class="planner-hero" id="planner">
       <div class="planner-copy">
-        <p class="kicker">오늘 날씨 × AI 추천 코스 · Open-Meteo × GenRank.com · 측정 주 {esc(week)}</p>
-        <h1 id="gameTitle"><span class="t-main">온닮이</span><span class="t-sub">랭크 대전</span><span class="t-ver">{VERSION}</span></h1>
-        <p class="planner-tagline">오늘 날씨 × AI 추천 코스 플래너</p>
+        <p class="kicker">Open-Meteo 실시간 날씨 × GenRank.com AI 추천 랭킹 · 측정 주 {esc(week)}</p>
+        <h1 id="gameTitle"><span class="t-main">오늘 날씨</span> <span class="t-x" aria-hidden="true">×</span> <span class="t-sub">AI 추천 코스</span></h1>
+        <p class="planner-tagline">온닮이 랭크 대전 {VERSION} · 실시간 날씨 연동 플래너</p>
         <p class="target-line">비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 <b>연인·친구와 어디 가서 뭘 먹고 볼지</b> 30초 만에 정하고 <b>단톡방에 공유</b>하려는 2030을 위한 플래너입니다.</p>
         <ol class="planner-steps" aria-label="30초 코스 흐름">
           <li>지역·날짜·동행 고르기</li>
@@ -323,7 +323,7 @@ def build_root(snap: dict, ins: dict) -> str:
     </div>
   </section>
 
-  <!-- ①-b v3.0 오늘의 AI 추천 코스 결과 -->
+  <!-- ①-b v3.1 오늘의 AI 추천 코스 결과 -->
   <section id="screen-course" class="screen course-screen" hidden aria-label="오늘의 AI 추천 코스"></section>
 
   <!-- ② 5라운드 대장전 -->
@@ -396,7 +396,7 @@ def build_root(snap: dict, ins: dict) -> str:
         <p class="scroll-note">기준: 상위 15개에 든 브랜드의 지난주 순위(<code>previous_rank</code>)와 이번 주 순위(<code>rank</code>) 차이입니다. 상위 15개 밖으로 빠진 브랜드는 이 데이터에 없어 하락은 상위 15개 안에서 관측된 변동만 셉니다. 편의점 업종은 지난주 순위가 없어(이번 주 첫 측정) 변동에서 제외했습니다. 이번 주 전체 변동: 상승 {o["counts"]["up"]}곳 · 하락 {o["counts"]["down"]}곳 · 변동 없음 {o["counts"]["same"]}곳 · 신규 진입 {o["counts"]["new"]}곳. 출처: GenRank.com · 측정 주 {esc(week)}.</p>
       </section>
 
-      <!-- A-2. v3.0 내가 만든 코스 보관함 (localStorage · JS가 채움) -->
+      <!-- A-2. v3.1 내가 만든 코스 보관함 (localStorage · JS가 채움) -->
       <section id="courses" class="scroll-sec panel-courses" aria-labelledby="coursesTitle">
         <h3 id="coursesTitle" class="scroll-h">내가 만든 코스 보관함 <span>이 브라우저에 저장 · 눌러서 다시 열기</span></h3>
         <div id="courseArchive" class="archive-list" aria-live="polite">

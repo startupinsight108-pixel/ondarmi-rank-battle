@@ -1,5 +1,5 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v3.0 · planner.js — 「오늘 날씨 × AI 추천 코스 플래너」
+   온닮이 랭크 대전 v3.1 · planner.js — 「오늘 날씨 × AI 추천 코스 플래너」
    - 날씨: Open-Meteo (https://api.open-meteo.com/v1/forecast · 무료 · API 키 없음 · CORS 허용)
      · 도시 8곳 + 브라우저 Geolocation(현재 위치)
      · 실제 기온·강수확률·강수량·WMO 날씨 코드로 날씨 모드 4종 판정
@@ -9,6 +9,8 @@
      날씨에 맞춰 새 브랜드를 지어내지 않고, 실제 20개 업종의 상위 1~3위 브랜드만 코스에 쓴다.
    - 날씨 모드 4 × 일정 3 × 동행 3 = 36개 규칙표(COURSE_TABLE) → 3단계 실제 코스
    - 기기·실생활 연동: .ics 캘린더 파일 · 네이버지도/카카오맵 검색 링크 · 1080×1080 공유 카드 PNG(canvas)
+   - v3.1: 강수확률은 Open-Meteo daily precipitation_probability_max(그날 하루 최댓값)임을 '(일 최대)'로 표기,
+     코스 결과 하단 '코스 문구 복사' 버튼(클립보드 API + textarea/execCommand fallback, 2초 '복사됨 ✓')
    - 재방문: localStorage 코스 보관함(최근 12개) + 조건 기억
    ========================================================================== */
 (() => {
@@ -23,6 +25,7 @@
   if (!rb) return;
 
   const SITE = rb.site;
+  const VERSION = 'v3.1';
   const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
   const WEATHER_TIMEOUT_MS = 8000;
   const WEATHER_SLOW_MS = 4000;
@@ -408,11 +411,11 @@
       return `직접 고른 ${v.temp}°C${v.mode === 'precip' ? ' · 비·눈' : ''} 기준으로 ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
     }
     if (v.isToday) {
-      return `지금 ${v.cityName} ${v.curTemp}°C · ${WMO[v.curCode] || v.cond} · 오늘 강수확률 ${v.pop}%${
+      return `지금 ${v.cityName} ${v.curTemp}°C · ${WMO[v.curCode] || v.cond} · 오늘 강수확률 ${v.pop}% (일\u00a0최대)${
         v.precip > 0 ? ` · 강수 ${v.precip}mm` : ''
       } · 바람 ${v.wind}km/h — ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
     }
-    return `${mmdd(v.dateStr)} ${v.cityName} 최저 ${v.tmin}°C · 최고 ${v.tmax}°C · ${v.cond} · 강수확률 ${v.pop}% — ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
+    return `${mmdd(v.dateStr)} ${v.cityName} 최저 ${v.tmin}°C · 최고 ${v.tmax}°C · ${v.cond} · 강수확률 ${v.pop}% (일\u00a0최대) — ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
   }
 
   function weatherSummary(c) {
@@ -420,11 +423,11 @@
     const M = MODES[c.mode];
     if (w.manual) return `${M.name} 모드 · 직접 고른 ${w.temp}°C${c.mode === 'precip' ? ' · 비·눈' : ''}`;
     if (w.isToday) {
-      return `${M.name} 모드 · 지금 ${w.curTemp}°C · ${WMO[w.curCode] || w.cond} · 강수확률 ${w.pop}%${
+      return `${M.name} 모드 · 지금 ${w.curTemp}°C · ${WMO[w.curCode] || w.cond} · 강수확률 ${w.pop}% (일\u00a0최대)${
         w.precip > 0 ? ` · 강수 ${w.precip}mm` : ''
       } · 바람 ${w.wind}km/h`;
     }
-    return `${M.name} 모드 · 최저 ${w.tmin}°C / 최고 ${w.tmax}°C · ${w.cond} · 강수확률 ${w.pop}%`;
+    return `${M.name} 모드 · 최저 ${w.tmin}°C / 최고 ${w.tmax}°C · ${w.cond} · 강수확률 ${w.pop}% (일\u00a0최대)`;
   }
 
   // --------------------------------------------------------------------------
@@ -530,7 +533,7 @@
       elMode.textContent = `${M.name} · ${M.tag}`;
     }
     if (elTemp) elTemp.textContent = `${v.temp}°`;
-    if (elCond) elCond.textContent = v.manual ? `직접 고른 기온 · ${v.cond}` : `${v.cond} · 강수확률 ${v.pop}%`;
+    if (elCond) elCond.textContent = v.manual ? `직접 고른 기온 · ${v.cond}` : `${v.cond} · 강수확률 ${v.pop}% (일\u00a0최대)`;
     if (elRange) {
       elRange.textContent = v.manual
         ? ''
@@ -863,9 +866,10 @@ ${stepsHtml}
       <div class="course-actions" role="group" aria-label="코스 저장·공유">
         <button class="btn btn-primary" id="btnIcs" type="button">캘린더 파일(.ics) 내려받기</button>
         <button class="btn btn-primary" id="btnShareCard" type="button">단톡방 공유 카드 PNG</button>
+        <button class="btn btn-copy" id="btnCopyCourse" type="button">코스 문구 복사</button>
         <button class="btn btn-ghost" id="btnCourseBack" type="button" data-act="planner-back">← 조건 바꿔 다시 만들기</button>
       </div>
-      <p class="course-actions-note">.ics는 Apple·Google·삼성 캘린더에서 바로 열립니다 — ${esc(c.dateStr)} ${pad2(slot.startH)}:${pad2(slot.startM)} 시작, ${slot.hours}시간 일정으로 3단계 코스와 GenRank 원문 URL이 들어갑니다. 공유 카드는 1080×1080 PNG로 저장됩니다.</p>
+      <p class="course-actions-note">.ics는 Apple·Google·삼성 캘린더에서 바로 열립니다 — ${esc(c.dateStr)} ${pad2(slot.startH)}:${pad2(slot.startM)} 시작, ${slot.hours}시간 일정으로 3단계 코스와 GenRank 원문 URL이 들어갑니다. 공유 카드는 1080×1080 PNG로 저장됩니다. <b>코스 문구 복사</b>는 날짜·지역·날씨(일 최대 강수확률)·3단계 업종/브랜드/점수·지도/GenRank 원문 링크·배포 주소를 단톡방에 붙여넣을 텍스트로 클립보드에 복사합니다.</p>
       <div class="share-card-box" id="shareCardBox" hidden>
         <figure class="share-preview"><img id="shareCardImg" alt="단톡방에 보낼 공유 카드 미리보기 (1080×1080)" width="540" height="540"></figure>
         <div class="share-actions">
@@ -953,7 +957,7 @@ ${stepsHtml}
       ...stepLines,
       '',
       `날씨: ${weatherSummary(c)}`,
-      `출처: GenRank.com · 측정 주 ${week} · 온닮이 랭크 대전 v3.0`,
+      `출처: GenRank.com · 측정 주 ${week} · 온닮이 랭크 대전 ${VERSION}`,
       `${SITE}/`,
     ].join('\n');
     const summary = `${slotOf(c.slot).name} 코스 · ${c.cityName} — ${c.steps
@@ -966,7 +970,7 @@ ${stepsHtml}
     const lines = [
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
-      'PRODID:-//ondarmi-rank-battle//v3.0//KO',
+      `PRODID:-//ondarmi-rank-battle//${VERSION}//KO`,
       'CALSCALE:GREGORIAN',
       'METHOD:PUBLISH',
       'BEGIN:VEVENT',
@@ -1055,6 +1059,98 @@ ${stepsHtml}
   }
 
   // --------------------------------------------------------------------------
+  // 코스 문구 복사 (v3.1) — 단톡방 붙여넣기용 텍스트 + 클립보드 API / fallback
+  // --------------------------------------------------------------------------
+  function courseShareText(c) {
+    const week = rb.getState().week || '';
+    const slot = slotOf(c.slot);
+    const lines = [];
+    lines.push(`[${dateLabelOf(c.dateStr)} ${slot.name} 코스 · ${c.cityName} · ${compOf(c.comp).name}]`);
+    lines.push(`날씨: ${weatherSummary(c)}`);
+    lines.push(whySentence(c.w, c.slot, c.comp));
+    lines.push('');
+    c.steps.forEach((st, i) => {
+      const cat = catOf(st.cat);
+      if (!cat) return;
+      const b = brandAt(cat, st.idx);
+      lines.push(`${i + 1}. ${cat.name_ko} — ${b.name} (AI 추천 ${b.rank}위 · ${rb.f2(b.score)}점)`);
+      if (PLACE_CATS.has(cat.key)) {
+        const q = encodeURIComponent(`${b.name} ${c.citySearch || c.cityName}`);
+        lines.push(`   지도: https://map.naver.com/p/search/${q} · https://map.kakao.com/link/search/${q}`);
+      } else {
+        lines.push('   지도: 온라인·집에서 즐기는 업종이라 지도 링크 없음');
+      }
+      lines.push(`   업종 원문: ${cat.url}`);
+      lines.push(`   브랜드 원문: ${b.url}`);
+    });
+    lines.push('');
+    lines.push(`출처: GenRank.com · 측정 주 ${week}`);
+    lines.push(`온닮이 랭크 대전 ${VERSION} · 오늘 날씨 × AI 추천 코스`);
+    lines.push(`${SITE}/`);
+    return lines.join('\n');
+  }
+
+  let copyResetTimer = 0;
+
+  function copyTextFallback(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    let ok = false;
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    try {
+      ta.remove();
+    } catch (e) {
+      /* noop */
+    }
+    return ok;
+  }
+
+  function copyCourseText() {
+    const c = S.course;
+    if (!c) return;
+    const text = courseShareText(c);
+    const finish = (ok) => {
+      if (!ok) {
+        rb.toast('복사하지 못했어요. 코스 문구를 길게 눌러 직접 복사해 주세요');
+        return;
+      }
+      const btn = $('#btnCopyCourse');
+      if (btn) {
+        btn.textContent = '복사됨 ✓';
+        btn.classList.add('is-copied');
+      }
+      rb.toast('코스 문구를 복사했어요 — 단톡방에 붙여넣어 보세요');
+      clearTimeout(copyResetTimer);
+      copyResetTimer = setTimeout(() => {
+        const cur = $('#btnCopyCourse');
+        if (cur) {
+          cur.textContent = '코스 문구 복사';
+          cur.classList.remove('is-copied');
+        }
+      }, 2000);
+    };
+    const clip = navigator.clipboard;
+    if (clip && typeof clip.writeText === 'function') {
+      clip.writeText(text).then(() => finish(true)).catch(() => finish(copyTextFallback(text)));
+    } else {
+      finish(copyTextFallback(text));
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // 단톡방 공유 카드 PNG — 1080×1080 한지·먹빛·금박·주홍 인장
   // --------------------------------------------------------------------------
   function roundRectPath(ctx, x, y, w, h, r) {
@@ -1125,7 +1221,7 @@ ${stepsHtml}
     ctx.textAlign = 'left';
     ctx.fillStyle = MUTED;
     ctx.font = `600 26px ${SANS}`;
-    ctx.fillText('온닮이 랭크 대전 v3.0 · 오늘 날씨 × AI 추천 코스', 88, 88);
+    ctx.fillText(`온닮이 랭크 대전 ${VERSION} · 오늘 날씨 × AI 추천 코스`, 88, 88);
 
     const M = MODES[c.mode];
     ctx.font = `800 26px ${SANS}`;
@@ -1286,7 +1382,7 @@ ${stepsHtml}
           })
           .filter(Boolean)
           .join(' → ');
-        const wx = c.w && c.w.manual ? `직접 고른 ${c.w.temp}°C` : c.w && c.w.isToday ? `지금 ${c.w.curTemp}°C · ${c.w.cond} · 강수확률 ${c.w.pop}%` : `최저 ${c.w.tmin}°C / 최고 ${c.w.tmax}°C · ${c.w.cond}`;
+        const wx = c.w && c.w.manual ? `직접 고른 ${c.w.temp}°C` : c.w && c.w.isToday ? `지금 ${c.w.curTemp}°C · ${c.w.cond} · 강수확률 ${c.w.pop}% (일\u00a0최대)` : `최저 ${c.w.tmin}°C / 최고 ${c.w.tmax}°C · ${c.w.cond}`;
         return `<li class="archive-li"><button class="archive-item" type="button" data-act="course-open" data-course-id="${esc(c.id)}">
           <span class="ai-top"><span class="ai-date">${esc(dateLabelOf(c.dateStr))} ${esc(slotOf(c.slot).name)}</span><span class="ai-city">${esc(c.cityName)}</span><span class="wc-mode ${M.cls}">${esc(M.name)}</span><span class="ai-comp">${esc(compOf(c.comp).name)}</span></span>
           <span class="ai-steps">${esc(names)}</span>
@@ -1381,6 +1477,10 @@ ${stepsHtml}
       downloadShareCard();
       return;
     }
+    if (e.target.closest('#btnCopyCourse')) {
+      copyCourseText();
+      return;
+    }
     const actEl = e.target.closest('[data-act]');
     if (!actEl) return;
     const act = actEl.dataset.act;
@@ -1455,6 +1555,7 @@ ${stepsHtml}
       }),
       weatherView,
       buildIcs: () => (S.course ? buildIcs(S.course) : ''),
+      courseShareText: () => (S.course ? courseShareText(S.course) : ''),
       COURSE_TABLE,
       MODES,
       CITIES,

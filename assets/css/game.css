@@ -93,10 +93,10 @@ main#main, main.sub-main { flex: 1 0 auto; width: 100%; }
   color: var(--hanji); margin: 14px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .22em;
   text-shadow: 0 3px 0 rgba(0, 0, 0, .38);
 }
-.title-copy h1 .t-sub { color: var(--gold-bright); position: relative; }
-.title-copy h1 .t-sub::after {
-  content: ""; position: absolute; left: 0; right: -6px; bottom: .04em; height: .13em;
-  background: linear-gradient(90deg, var(--crimson-bright), rgba(165, 38, 28, 0)); border-radius: 2px;
+.title-copy h1 .t-sub {
+  color: var(--gold-bright);
+  padding-bottom: .16em; margin-bottom: -.16em;
+  background: linear-gradient(90deg, var(--crimson-bright), rgba(165, 38, 28, 0)) left bottom / 100% 4px no-repeat;
 }
 .subtitle { font-family: var(--serif); font-size: clamp(17px, 1.7vw, 22px); color: var(--hanji-text); margin-top: 12px; font-weight: 600; }
 .lead { color: #c9b995; font-size: 14.5px; line-height: 1.7; margin-top: 10px; }
@@ -155,6 +155,8 @@ main#main, main.sub-main { flex: 1 0 auto; width: 100%; }
 .btn-primary { background: linear-gradient(165deg, #b42d20, #8a1e15); color: var(--hanji); border-color: var(--gold); box-shadow: 0 2px 0 #4d110c; }
 .btn-ghost { background: transparent; color: var(--hanji-text); border-color: rgba(201, 162, 74, .55); box-shadow: none; }
 .btn-ghost:hover { background: rgba(201, 162, 74, .12); }
+.btn-copy { background: var(--hanji); color: var(--ink); border-color: var(--gold-bright); box-shadow: 0 2px 0 #7a5c26; }
+.btn-copy.is-copied { background: var(--celadon); border-color: #4c7a61; color: #10231a; }
 .btn[disabled] { opacity: .5; cursor: default; transform: none; }
 
 /* ==========================================================================
@@ -1019,7 +1021,7 @@ main#main, main.sub-main { flex: 1 0 auto; width: 100%; }
 #rankings, #movers, #landscape, #industries, #bookmarks, #stamp, .scroll-sec { scroll-margin-top: 64px; }
 
 /* ==========================================================================
-   v3.0 — 오늘 날씨 × AI 추천 코스 플래너
+   v3.0~v3.1 — 오늘 날씨 × AI 추천 코스 플래너
    팔레트: 한지 #f6efe2 · 먹빛 #1c1813 · 금박 #c99c4e · 주홍 인장 #a63429
    ========================================================================== */
 #weekly, #courses { scroll-margin-top: 64px; }
@@ -1049,16 +1051,18 @@ main#main, main.sub-main { flex: 1 0 auto; width: 100%; }
 .planner-copy { min-width: 0; }
 .planner-copy .kicker { letter-spacing: .07em; font-size: 11.5px; }
 .planner-copy h1 {
-  font-family: var(--serif); font-weight: 900; font-size: clamp(34px, 3.6vw, 52px); line-height: 1.04; letter-spacing: -.015em;
-  color: var(--hanji); margin: 8px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .2em;
+  font-family: var(--serif); font-weight: 900; font-size: clamp(34px, 3.6vw, 52px); line-height: 1.1; letter-spacing: -.015em;
+  color: var(--hanji); margin: 8px 0 0;
   text-shadow: 0 3px 0 rgba(0, 0, 0, .38);
 }
-.planner-copy h1 .t-sub { color: var(--gold-bright); position: relative; }
-.planner-copy h1 .t-sub::after {
-  content: ""; position: absolute; left: 0; right: -6px; bottom: .04em; height: .13em;
-  background: linear-gradient(90deg, var(--crimson-bright), rgba(166, 52, 41, 0)); border-radius: 2px;
+.planner-copy h1 .t-x { color: var(--gold); font-weight: 700; margin: 0 .04em; }
+/* v3.1: 주홍 밑줄이 글자 중간을 관통하지 않도록 글자 상자 아래 패딩 영역(약 bottom -4px)에 그린다 */
+.planner-copy h1 .t-sub {
+  color: var(--gold-bright); display: inline-block; position: relative;
+  padding-bottom: .16em; margin-bottom: -.16em;
+  background: linear-gradient(90deg, var(--crimson-bright), rgba(166, 52, 41, 0)) left bottom / 100% 4px no-repeat;
 }
-.planner-tagline { margin-top: 6px; font-family: var(--serif); font-weight: 700; font-size: clamp(17px, 1.7vw, 23px); color: var(--hanji); }
+.planner-tagline { margin-top: 10px; font-family: var(--serif); font-weight: 700; font-size: clamp(17px, 1.7vw, 23px); color: var(--hanji); }
 .planner-copy .target-line { max-width: 470px; margin-top: 10px; font-size: 14px; line-height: 1.65; }
 .planner-steps {
   counter-reset: ps; list-style: none; margin: 14px 0 0; padding: 0;
@@ -1242,15 +1246,16 @@ main#main, main.sub-main { flex: 1 0 auto; width: 100%; }
   .subnav a { min-height: 44px; padding: 6px 13px; font-size: 12.5px; }
   .planner-screen { padding: 10px 14px 16px; }
   .planner-copy .kicker { font-size: 10.5px; }
-  .planner-copy h1 { font-size: clamp(30px, 9vw, 40px); margin-top: 4px; }
-  .planner-tagline { font-size: 16px; margin-top: 2px; }
+  .planner-copy h1 { font-size: clamp(26px, 7.7vw, 34px); margin-top: 4px; }
+  .planner-copy h1 .t-sub { background-size: 100% 3px; }
+  .planner-tagline { font-size: 15.5px; margin-top: 6px; }
   .planner-copy .target-line { font-size: 12.5px; line-height: 1.55; margin-top: 6px; }
   .planner-panel { padding: 10px 10px 12px; gap: 6px; }
-  .p-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .p-row { grid-template-columns: 30px minmax(0, 1fr); gap: 6px; align-items: center; }
   .p-label { font-size: 11px; }
-  .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 1px; }
-  .chips::-webkit-scrollbar { display: none; }
-  .chip { min-height: 44px; padding: 6px 11px; font-size: 12.5px; }
+  /* v3.1: 모바일에서도 지역 9개 칩이 오른쪽에서 잘리지 않고 2~3줄로 자연스럽게 접히도록 wrap */
+  .chips { flex-wrap: wrap; overflow-x: visible; scrollbar-width: none; padding-bottom: 1px; }
+  .chip { min-height: 44px; padding: 6px 10px; font-size: 12.5px; }
   .wc-temp { font-size: 40px; }
   .wc-why { font-size: 12px; }
   .p-cta { flex-direction: column; align-items: stretch; gap: 6px; }

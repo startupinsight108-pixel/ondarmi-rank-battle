@@ -300,7 +300,7 @@ def main() -> None:
 <body>
 {cover_html(meta)}
 <div class="content">{body}
-<div class="footnote">온닮이 랭크 대전 · GenRank.com 개발·영상 공모전 2027 개발 트랙 출품 기획서 v2.0 · 제작 존킴(Johnkim) · 데이터 출처: GenRank.com</div>
+<div class="footnote">온닮이 랭크 대전 · GenRank.com 개발·영상 공모전 2027 개발 트랙 출품 기획서 {html.escape(meta.get('version', 'v2.0'))} · 제작 존킴(Johnkim) · 데이터 출처: GenRank.com</div>
 </div>
 </body></html>"""
     with open(HTML_PATH, "w", encoding="utf-8") as f:
@@ -322,7 +322,7 @@ def main() -> None:
             format="A4",
             print_background=True,
             display_header_footer=True,
-            header_template='<div style="font-size:7px;color:#8a7a5c;width:100%;padding:0 13mm;font-family:sans-serif;">온닮이 랭크 대전 · 기획서 v2.0 · 출처: GenRank.com</div>',
+            header_template=f'<div style="font-size:7px;color:#8a7a5c;width:100%;padding:0 13mm;font-family:sans-serif;">온닮이 랭크 대전 · 기획서 {html.escape(meta.get("version", "v2.0"))} · 출처: GenRank.com</div>',
             footer_template='<div style="font-size:7px;color:#8a7a5c;width:100%;padding:0 13mm;display:flex;justify-content:space-between;font-family:sans-serif;"><span>제작 존킴(Johnkim)</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>',
             margin={"top": "15mm", "bottom": "17mm", "left": "13mm", "right": "13mm"},
         )

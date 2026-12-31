@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""온닮이 랭크 대전 v3.0 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844)
+"""온닮이 랭크 대전 v3.1 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844)
 
 실행: python3 tests/verify_playwright_v3.py
 결과: verify/report_v3.json · verify/v3_*.png
 
-검증 범위 (v3.0 「오늘 날씨 × AI 추천 코스 플래너」)
+검증 범위 (v3.1 「오늘 날씨 × AI 추천 코스」 — v3.0 플래너 + v3.1 UI·문구 4종 보완)
+  - v3.1: 히어로 h1 = "오늘 날씨 × AI 추천 코스" · 부제 "온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너"
+    · 주홍 밑줄이 글자 중간을 관통하지 않고 글자 아래(패딩 바닥, 3~4px)에만 있음(::after 취소선 제거)
+    · 모바일 390에서 지역 9칩 전부 viewport 안에서 2~3줄 wrap · 가로 잘림 0 · 터치 44px↑ · scrollWidth 390
+    · 강수확률 표기 "강수확률 XX% (일 최대)" (날씨 카드·근거 문장·코스 요약)
+    · "코스 문구 복사" 버튼 — 클립보드 API + execCommand fallback · '복사됨 ✓' 2초 표시 · 내용 대조
   - 첫 화면: 날씨 카드 + 지역/날짜/일정/동행 칩 + 30초 코스 만들기 버튼이 스크롤 없이 뷰포트 안
   - Open-Meteo 실시간 호출(URL·파라미터) → 기온·강수확률·날씨코드 → 날씨 모드 4종 판정을 독립 재계산과 대조
   - 도시 변경(서울→부산 좌표), 날짜(오늘/내일/주말), 일정(밤/반나절/하루 종일), 동행(혼자/연인·친구/가족·반려동물)
@@ -118,6 +123,29 @@ def pstate(page):
     return page.evaluate("() => window.OndarmiPlanner && window.OndarmiPlanner.getState()")
 
 
+def hero_underline(page):
+    """v3.1 히어로 강조 span의 주홍 밑줄 위치 측정 — 글자 내용 상자 바닥보다 아래(관통 없음)인지."""
+    return page.evaluate(
+        """() => {
+      const el = document.querySelector('#gameTitle .t-sub');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      const after = getComputedStyle(el, '::after');
+      const r = el.getBoundingClientRect();
+      const bgSize = String(cs.backgroundSize || '').trim().split(' ');
+      const barH = parseFloat(bgSize[bgSize.length - 1]) || 0;
+      const padB = parseFloat(cs.paddingBottom) || 0;
+      return {
+        elTop: Math.round(r.top), elBottom: Math.round(r.bottom), padB: Math.round(padB * 10) / 10,
+        contentBottom: Math.round((r.bottom - padB) * 10) / 10,
+        barTop: Math.round((r.bottom - barH) * 10) / 10, barBottom: Math.round(r.bottom), barH: barH,
+        hasAfter: after.content !== 'none' && after.content !== 'normal',
+        bgImage: cs.backgroundImage, fontSize: parseFloat(cs.fontSize),
+      };
+    }"""
+    )
+
+
 def wait_weather(page, city_id=None, status="ready", timeout=20000):
     page.wait_for_function(
         """([cid, st]) => { const s = window.OndarmiPlanner && window.OndarmiPlanner.getState();
@@ -174,7 +202,7 @@ def openmeteo_direct(lat, lon):
         "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"
         "&timezone=Asia%2FSeoul&forecast_days=3"
     )
-    req = urllib.request.Request(url, headers={"User-Agent": "ondarmi-rank-battle-verify/3.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ondarmi-rank-battle-verify/3.1"})
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -189,6 +217,7 @@ def unfold_ics(text):
 def run_desktop(browser):
     bucket = new_bucket()
     ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR")
+    ctx.grant_permissions(["clipboard-read", "clipboard-write"])
     page = ctx.new_page()
     attach(page, bucket)
 
@@ -198,8 +227,17 @@ def run_desktop(browser):
 
     # ---- 1. 첫 화면
     t = page.inner_text("#screen-title")
-    check("desktop: 제목 온닮이·랭크 대전·v3.0", "온닮이" in t and "랭크 대전" in t and "v3.0" in t)
-    check("desktop: 정체성 '오늘 날씨 × AI 추천 코스 플래너'", "오늘 날씨 × AI 추천 코스 플래너" in t)
+    h1_txt = " ".join(page.inner_text("#gameTitle").split())
+    tag_txt = page.inner_text(".planner-tagline").strip()
+    check("v3.1 desktop: 히어로 h1 = '오늘 날씨 × AI 추천 코스'", h1_txt == "오늘 날씨 × AI 추천 코스", h1_txt)
+    check("v3.1 desktop: 부제 = '온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너'", "온닮이 랭크 대전 v3.1" in tag_txt and "실시간 날씨 연동 플래너" in tag_txt, tag_txt)
+    check("v3.1 desktop: 히어로 제목에서 '온닮이 랭크 대전' 제거", "온닮이" not in h1_txt and "랭크 대전" not in h1_txt and "v3.1" in t, (h1_txt, t[:120]))
+    ul = hero_underline(page)
+    check(
+        "v3.1 desktop: 주홍 밑줄이 글자 아래(내용 상자 바닥보다 아래, 3~4px) — 관통 없음",
+        ul and ul["hasAfter"] is False and 3 <= ul["barH"] <= 4 and ul["barTop"] >= ul["contentBottom"] + 1,
+        ul,
+    )
     check("desktop: 타깃 한 줄(금요일 밤·연인·친구·단톡방·2030)", "금요일 밤" in t and "연인·친구" in t and "단톡방" in t and "2030" in t)
     check("desktop: 첫 화면에 출처 표기", "출처: GenRank.com" in page.inner_text(".topbar") and WEEK in page.inner_text(".topbar"))
     check("desktop: 지역 칩 9개(도시 8 + 현재 위치)", page.locator("#cityChips .chip").count() == 9, page.locator("#cityChips .chip").count())
@@ -219,6 +257,7 @@ def run_desktop(browser):
     ov = overflow(page)
     check("desktop: 가로 스크롤 0", ov["sw"] <= ov["iw"] + 1, ov)
     page.screenshot(path=os.path.join(VERIFY, "v3_home_1280.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v31_home_1280.png"))
 
     # ---- 2. Open-Meteo 실시간 호출 + 독립 재계산 대조
     om_calls = [u for u in bucket["req"] if "api.open-meteo.com" in u]
@@ -247,6 +286,12 @@ def run_desktop(browser):
     check("desktop: 날씨 카드에 실제 기온 표시", (f"{exp['temp']}" in page.inner_text("#wcTemp")), (page.inner_text("#wcTemp"), exp["temp"]))
     check("desktop: 날씨 카드에 강수확률·최저/최고 표시", f"강수확률 {exp['pop']}%" in wc_txt and f"최저 {exp['tmin']}°" in wc_txt and f"최고 {exp['tmax']}°" in wc_txt, wc_txt)
     check("desktop: '왜 오늘 이 코스' 근거 문장에 실제 기온·강수 수치", f"{exp['temp']}°C" in wc_txt and f"강수확률 {exp['pop']}%" in wc_txt)
+    wc_norm = wc_txt.replace("\u00a0", " ")
+    check(
+        "v3.1 desktop: 날씨 카드·근거 문장의 강수확률 뒤 '(일 최대)' 표기",
+        wc_norm.count(f"강수확률 {exp['pop']}% (일 최대)") >= 2,
+        wc_norm[:300],
+    )
     check("desktop: Open-Meteo 실패 시 대체 UI 없음(성공 상태)", page.locator("#manualTemp").count() == 0)
 
     # 날짜 칩 라벨이 실제 예보 날짜(오늘/내일/주말)
@@ -295,6 +340,12 @@ def run_desktop(browser):
     check("desktop: 코스 제목(날짜·밤 코스·서울·연인·친구)", "밤 코스 · 서울 · 연인·친구" in page.inner_text(".course-title"), page.inner_text(".course-title"))
     check("desktop: 코스 모드 배지 = 날씨 판정과 일치", MODE_NAMES[exp["mode"]] in page.inner_text(".course-meta"), page.inner_text(".course-meta"))
     check("desktop: '왜 오늘 이 코스인가' 실제 수치 근거", "왜 오늘 이 코스인가" in ct and f"{exp['temp']}°C" in ct and f"강수확률 {exp['pop']}%" in ct)
+    ct_norm = ct.replace("\u00a0", " ")
+    check(
+        "v3.1 desktop: 코스 근거 문장·요약의 강수확률 뒤 '(일 최대)' 표기",
+        f"강수확률 {exp['pop']}% (일 최대)" in ct_norm and ct_norm.count("(일 최대)") >= 2,
+        ct_norm[:400],
+    )
 
     tbl = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
     # 규칙표 구조: 4모드 × 3동행 × 3일정 = 36칸, 전부 실제 20개 업종 key
@@ -355,6 +406,7 @@ def run_desktop(browser):
     page.wait_for_timeout(3000)  # 토스트 사라진 뒤 대표 스크린샷
     page.evaluate("window.scrollTo(0, 0)")
     page.screenshot(path=os.path.join(VERIFY, "v3_course_result_1280.png"), full_page=True)
+    page.screenshot(path=os.path.join(VERIFY, "v31_course_result_1280.png"), full_page=True)
 
     # ---- 5. 다른 후보 보기 (2위 → 3위 → 1위)
     b0 = page.eval_on_selector("#screen-course .cstep[data-step='1']", "e => [e.dataset.brandId, Number(e.dataset.brandRank)]")
@@ -397,6 +449,86 @@ def run_desktop(browser):
     check("desktop: 공유 카드 미리보기 상자 열림", page.locator("#shareCardBox:not([hidden])").count() == 1)
     page.screenshot(path=os.path.join(VERIFY, "v3_sharecard_1280.png"))
 
+    # ---- 7-b. v3.1 코스 문구 복사 버튼 (클립보드 API + textarea/execCommand fallback)
+    btn_txt0 = page.inner_text("#btnCopyCourse").strip() if page.locator("#btnCopyCourse").count() else ""
+    check("v3.1: 코스 결과 하단 '코스 문구 복사' 버튼", page.locator("#btnCopyCourse").count() == 1 and btn_txt0 == "코스 문구 복사", btn_txt0)
+    adj = page.evaluate(
+        """() => { const a = document.getElementById('btnShareCard').getBoundingClientRect();
+             const b = document.getElementById('btnCopyCourse').getBoundingClientRect();
+             return {share: [Math.round(a.top), Math.round(a.left), Math.round(a.right)], copy: [Math.round(b.top), Math.round(b.left), Math.round(b.right)], h: Math.round(b.height)}; }"""
+    )
+    check(
+        "v3.1: 복사 버튼이 '단톡방 공유 카드 PNG' 옆(같은 줄 오른쪽) · 높이 44px↑",
+        abs(adj["copy"][0] - adj["share"][0]) <= 6 and adj["copy"][1] >= adj["share"][2] - 1 and adj["h"] >= 44,
+        adj,
+    )
+    page.click("#btnCopyCourse")
+    page.wait_for_timeout(150)
+    t_copied = page.inner_text("#btnCopyCourse").strip()
+    check(
+        "v3.1: 클릭 직후 버튼 문구 '복사됨 ✓'",
+        t_copied == "복사됨 ✓" and "is-copied" in (page.get_attribute("#btnCopyCourse", "class") or ""),
+        t_copied,
+    )
+    clip_txt = page.evaluate("() => navigator.clipboard.readText()")
+    clip_n = clip_txt.replace("\u00a0", " ")
+    cy, cm, cdd = [int(x) for x in exp["dateStr"].split("-")]
+    dlabel = f"{cm}.{cdd} ({WD[datetime(cy, cm, cdd).weekday()]})"
+    copy_ok = all(
+        k in clip_n
+        for k in (
+            dlabel,
+            "밤 코스 · 서울 · 연인·친구",
+            f"{exp['temp']}°C",
+            f"강수확률 {exp['pop']}% (일 최대)",
+            "출처: GenRank.com · 측정 주 " + WEEK,
+            "https://startupinsight108-pixel.github.io/ondarmi-rank-battle/",
+        )
+    )
+    step_line_ok = True
+    for i, sd in enumerate(steps_dom):
+        b = [r for r in CAT[sd["cat"]]["rankings"][:3] if r["id"] == sd["bid"]][0]
+        want = f"{i + 1}. {CAT[sd['cat']]['name_ko']} — {b['name']} (AI 추천 {b['rank']}위 · {f2(b['score'])}점)"
+        step_line_ok = step_line_ok and want in clip_n and CAT[sd["cat"]]["url"] in clip_n and b["url"] in clip_n
+    place_any = any(sd["cat"] in PLACE_CATS for sd in steps_dom)
+    map_ok2 = ("https://map.naver.com/p/search/" in clip_n and "https://map.kakao.com/link/search/" in clip_n) if place_any else True
+    check(
+        "v3.1: 복사 텍스트 = 날짜·지역·날씨(일 최대)·3단계 업종/브랜드/점수·지도/GenRank 원문 링크·배포 URL",
+        copy_ok and step_line_ok and map_ok2,
+        clip_txt[:500],
+    )
+    check("v3.1: 복사 텍스트 = window.OndarmiPlanner.courseShareText()", clip_txt == page.evaluate("() => window.OndarmiPlanner.courseShareText()"))
+    page.wait_for_timeout(2200)
+    t_rev = page.inner_text("#btnCopyCourse").strip()
+    check(
+        "v3.1: 2초 뒤 버튼 문구 '코스 문구 복사'로 복귀",
+        t_rev == "코스 문구 복사" and "is-copied" not in (page.get_attribute("#btnCopyCourse", "class") or ""),
+        t_rev,
+    )
+
+    # fallback: clipboard API 실패(거부) → textarea + execCommand('copy')
+    page.evaluate(
+        """() => {
+      const orig = navigator.clipboard;
+      window.__origClipboard = orig;
+      window.__clipRead = orig.readText.bind(orig);
+      window.__clipWrite = orig.writeText.bind(orig);
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, get: () => ({ writeText: () => Promise.reject(new Error('blocked')) }) });
+    }"""
+    )
+    page.evaluate("() => window.__clipWrite('sentinel-before-fallback')")
+    page.click("#btnCopyCourse")
+    page.wait_for_timeout(250)
+    fb_txt = page.evaluate("() => window.__clipRead()")
+    fb_btn = page.inner_text("#btnCopyCourse").strip()
+    check(
+        "v3.1: clipboard API 실패 시 textarea+execCommand fallback으로 같은 문구 복사",
+        fb_txt == clip_txt and fb_btn == "복사됨 ✓",
+        (fb_btn, fb_txt[:80]),
+    )
+    page.evaluate("() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: window.__origClipboard }); }")
+    page.wait_for_timeout(2200)
+
     # ---- 8. .ics 캘린더 파일
     st = pstate(page)
     c = st["course"]
@@ -426,7 +558,7 @@ def run_desktop(browser):
     else:
         ok_desc = ok_desc and "쾌적 야외" in ics_u
     check("desktop: .ics DESCRIPTION에 3단계 브랜드·GenRank 업종 URL·날씨 근거", ok_desc, ics_u[:900])
-    check("desktop: .ics 출처·측정 주·v3.0·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.0" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
+    check("desktop: .ics 출처·측정 주·v3.1·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.1" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
     check("desktop: .ics 미리보기 pre = 다운로드한 내용", page.eval_on_selector("#icsPre", "e => e.textContent") == ics_text)
     check("desktop: .ics 줄바꿈 CRLF · 75옥텟 폴딩", ics_text.count("\r\n") >= 15)
 
@@ -517,7 +649,47 @@ def run_mobile(browser):
     check("mobile: 첫 화면 가로 스크롤 0", ov["sw"] <= ov["iw"] + 1, ov)
     chip_h = page.eval_on_selector_all("#screen-title .chip, #btnMakeCourse, .subnav a", "els => els.map(e => Math.round(e.getBoundingClientRect().height))")
     check("mobile: 칩·생성 버튼·서브내비 터치 44px↑", all(h >= 44 for h in chip_h), chip_h)
+
+    # ---- v3.1: 모바일 지역 칩 wrap · 히어로 제목 · (일 최대)
+    st0 = pstate(page)
+    exp0 = expected_view_from_state(st0)
+    cc = page.evaluate(
+        """() => {
+      const box = document.getElementById('cityChips');
+      const br = box.getBoundingClientRect();
+      const chips = [...box.querySelectorAll('.chip')].map((c) => { const r = c.getBoundingClientRect();
+        return {text: c.textContent.trim(), left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height}; });
+      const lines = [...new Set(chips.map((c) => Math.round(c.top)))].length;
+      return {boxLeft: br.left, boxRight: br.right, boxTop: br.top, boxBottom: br.bottom, sw: box.scrollWidth, cw: box.clientWidth, chips, lines, iw: window.innerWidth, docSw: document.documentElement.scrollWidth};
+    }"""
+    )
+    all_in = all(
+        c["left"] >= cc["boxLeft"] - 0.5 and c["right"] <= cc["boxRight"] + 0.5 and c["right"] <= cc["iw"] and c["left"] >= 0
+        and c["top"] >= cc["boxTop"] - 0.5 and c["bottom"] <= cc["boxBottom"] + 0.5
+        for c in cc["chips"]
+    )
+    check("v3.1 mobile: 지역 9칩 전부 viewport 안에 표시(가로 잘림 0)", len(cc["chips"]) == 9 and all_in, cc["chips"])
+    check("v3.1 mobile: 지역 칩이 2~3줄로 자연스럽게 wrap", 2 <= cc["lines"] <= 3, cc["lines"])
+    check("v3.1 mobile: 지역 칩 줄 가로 스크롤 없음(scrollWidth = clientWidth)", cc["sw"] <= cc["cw"] + 1, (cc["sw"], cc["cw"]))
+    check("v3.1 mobile: 지역 칩 터치 높이 44px↑", all(c["h"] >= 44 for c in cc["chips"]), [c["h"] for c in cc["chips"]])
+    check("v3.1 mobile: 문서 가로 스크롤 0 (scrollWidth === 390)", cc["docSw"] == 390, cc["docSw"])
+    h1m = " ".join(page.inner_text("#gameTitle").split())
+    tagm = page.inner_text(".planner-tagline").strip()
+    check(
+        "v3.1 mobile: 히어로 h1 = '오늘 날씨 × AI 추천 코스' · 부제 '온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너'",
+        h1m == "오늘 날씨 × AI 추천 코스" and "온닮이 랭크 대전 v3.1" in tagm and "실시간 날씨 연동 플래너" in tagm,
+        (h1m, tagm),
+    )
+    ulm = hero_underline(page)
+    check(
+        "v3.1 mobile: 주홍 밑줄이 글자 아래(관통 없음, 3~4px)",
+        ulm and ulm["hasAfter"] is False and 3 <= ulm["barH"] <= 4 and ulm["barTop"] >= ulm["contentBottom"] + 1,
+        ulm,
+    )
+    wcm = page.inner_text("#weatherCard").replace("\u00a0", " ")
+    check("v3.1 mobile: 날씨 카드 '강수확률 XX% (일 최대)' 표기", f"강수확률 {exp0['pop']}% (일 최대)" in wcm, wcm[:200])
     page.screenshot(path=os.path.join(VERIFY, "v3_home_mobile_390.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v31_home_mobile_390.png"))
 
     # 모바일: 조건 바꿔 코스 만들기
     page.tap('[data-date="tomorrow"]')
@@ -535,6 +707,11 @@ def run_mobile(browser):
     got = page.eval_on_selector_all("#screen-course .cstep", "els => els.map(e => e.dataset.cat)")
     check("mobile: 내일·하루 종일·연인·친구 코스 = 규칙표와 일치", got == tbl[exp["mode"]]["duo"]["fullday"], got)
     check("mobile: 모바일에서도 GenRank 원문 링크·측정 주 표기", page.locator("#screen-course a[href^='https://www.genrank.com/ko-kr/']").count() >= 6 and WEEK in page.inner_text("#screen-course"))
+    check(
+        "v3.1 mobile: 코스 화면에도 '코스 문구 복사' 버튼(터치 44px↑)",
+        page.locator("#btnCopyCourse").count() == 1 and (box(page, "#btnCopyCourse") or {}).get("h", 0) >= 44,
+        box(page, "#btnCopyCourse"),
+    )
     page.screenshot(path=os.path.join(VERIFY, "v3_course_mobile_390.png"))
     # 모바일: .ics 다운로드 이벤트
     with page.expect_download() as dl_info:
@@ -820,7 +997,7 @@ def run_static_checks():
 
     st_home, home = get("/index.html")
     title_m = re.search(r"<title>(.*?)</title>", home, re.S)
-    check("static: 홈 HTTP 200 · 고유 title(v3.0 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.0" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
+    check("static: 홈 HTTP 200 · 고유 title(v3.1 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.1" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
     desc_m = re.search(r'<meta name="description" content="(.*?)">', home, re.S)
     check("static: 홈 meta description에 Open-Meteo·GenRank·.ics·공유 카드", desc_m and all(k in desc_m.group(1) for k in ("Open-Meteo", "GenRank.com", ".ics", "공유 카드")), desc_m and desc_m.group(1)[:80])
     check("static: 홈 canonical·og:url·og:image 모두 github.io", 'rel="canonical" href="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:url" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:image" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/assets/og/og-cover.png"' in home)
@@ -880,7 +1057,7 @@ def main():
     srv = start_server()
     from playwright.sync_api import sync_playwright
 
-    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.0"}
+    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.1"}
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()

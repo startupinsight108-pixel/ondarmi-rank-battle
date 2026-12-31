@@ -1,8 +1,8 @@
 ---
 title: "온닮이 랭크 대전"
-subtitle: "Ondarmi Rank Battle v3.0 — 오늘 날씨 × AI 추천 코스 플래너"
+subtitle: "Ondarmi Rank Battle v3.1 — 오늘 날씨 × AI 추천 코스 · 실시간 날씨 연동 플래너"
 doc_title: "GenRank.com 개발·영상 공모전 2027 · 개발 트랙 출품 기획서"
-version: "v3.0"
+version: "v3.1"
 author: "존킴(Johnkim)"
 date: "2026. 12. 31"
 ---
@@ -20,7 +20,7 @@ date: "2026. 12. 31"
 | 측정 주 | week_start `2026-12-27` (이전 주 `2026-12-20`) · 방법론 `7.3` |
 | 수집 시각 | 2026-12-31 15:03 (KST) · API 호출 22건 |
 | 카테고리 | 20개 (전체 657개 중 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
-| 게임 모드 | 🗺 **오늘 날씨 × AI 추천 코스 플래너**(v3.0 메인) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
+| 게임 모드 | 🗺 **오늘 날씨 × AI 추천 코스 · 실시간 날씨 연동 플래너**(v3.1 메인) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
 | 외부 데이터 | **Open-Meteo** 실시간 날씨(무료 · API 키 없음) — 날씨 모드 4종 × 일정 3 × 동행 3 = 36칸 코스 규칙표 |
 | 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, GitHub Pages |
 | 라이브 주소 | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
@@ -61,6 +61,19 @@ v2.0 심사평의 핵심 감점은 **독창성(0.0) · 데이터의 새 쓰임(3
 **새 외부 데이터(무료·키 없음)**: Open-Meteo `GET https://api.open-meteo.com/v1/forecast?latitude=…&longitude=…&current=temperature_2m,precipitation,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=Asia/Seoul&forecast_days=3` (도시 8곳 + 브라우저 Geolocation `현재 위치`). **GenRank.com 추가 호출은 0회** — v2.0 스냅샷(측정 주 2026-12-27 · 22회)을 그대로 씁니다.
 
 **v3.0 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **140개 검사 · 실패 0** (데스크톱 1280×720 · 모바일 390×844 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0 · 가로 스크롤 0 · Open-Meteo 실호출 대조 · 36칸 규칙표 전수 · .ics · 공유 카드 PNG · 보관함 · 실패/500/느림/타임아웃/위치 · 정적 313페이지 회귀 · 저장소 위생).
+
+# 1-3. v3.1 변경점 — 심사위원 눈 검수로 적발한 UI·문구 4종 보완 (기능·데이터·313페이지 SEO 100% 보존)
+
+v3.0을 심사위원의 눈으로 다시 훑어 적발한 4가지 — ① 히어로 제목의 주홍 밑줄이 글자 중간을 관통해 취소선처럼 보이던 문제 ② 모바일 390×844에서 지역 칩 줄의 `광주`가 오른쪽에서 반토막 나던 가로 잘림 ③ 큰 제목이 여전히 `온닮이 랭크 대전`이라 "또 랭크 대전 게임인가?"라는 중복 인상을 주던 문제 ④ Open-Meteo `daily.precipitation_probability_max`(그날 하루 최댓값)를 그냥 `강수확률 100%`로만 적어 "구름 조금인데 강수확률 100%"로 오해되던 문제 — 를 v3.1로 정밀 수정했습니다.
+
+| # | 심사 항목 | v3.0 문제 | v3.1 수정 | 확인 위치 |
+| --- | --- | --- | --- | --- |
+| 1 | 디자인 | `랭크 대전` 강조 span의 주홍 `::after`가 글자 중간을 지나 취소선처럼 보임 | 취소선 `::after` 제거 → 강조 span(`AI 추천 코스`) 패딩 바닥(−4px 상당)에 **3~4px** 밑줄만. 데스크톱 1280×720·모바일 390×844 글자 관통 0 (Playwright가 밑줄 top ≥ 글자 상자 바닥 +1 검증) | `assets/css/game.css` `.planner-copy h1 .t-sub` |
+| 2 | 휴대폰 완성도 | 390×844에서 `지역` 칩이 가로 스크롤로 `광주`가 반토막 잘림 | 모바일 `.chips` `flex-wrap: wrap` → 9개 칩(서울·남양주·구리·인천·대전·대구·광주·부산·제주·현재 위치)이 2줄로 전부 보임. 가로 스크롤 0(`scrollWidth === 390`), 터치 44px↑, 4줄 칩이 844px 뷰포트 안(안내 문구 끝 827px) | `@media (max-width: 720px)` `.p-row` `.chips` |
+| 3 | 독창성 | 히어로 h1이 `온닮이 랭크 대전 v3.0`이라 게임으로 먼저 읽힘 | h1 = **`오늘 날씨 × AI 추천 코스`**, 부제 = **`온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너`**. `build_pages.py`·`README.md`·`og-cover.png`·`PROPOSAL.md` 버전 표기 v3.1 일치 | `scripts/build_pages.py` `build_root()` · `scripts/make_og.py` · `assets/og/og-cover.png` |
+| 4 | 핵심 기능 | "구름 조금인데 강수확률 100%" 오해 · 단톡방 공유가 PNG 저장뿐 | ① 날씨 카드·근거 문장·코스 요약의 `강수확률 XX%` 뒤 **`(일 최대)`** 표기 ② 코스 결과 하단 `단톡방 공유 카드 PNG` 옆 **`코스 문구 복사`** 버튼 — 날짜·지역·날씨(일 최대 강수확률)·3단계 업종/브랜드/점수·지도/GenRank 원문 링크·배포 URL을 클립보드 복사, 버튼 **`복사됨 ✓`** 2초 표시, 클립보드 API 실패 시 `textarea`+`execCommand('copy')` fallback | `assets/js/planner.js` `whySentence()` `weatherSummary()` `courseShareText()` `copyCourseText()` `copyTextFallback()` |
+
+**v3.1 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **160개 검사 · 실패 0** (v3.0 140개 → 160개, v3.1 검사 22개: h1·부제, 밑줄 위치/미관통, 모바일 9칩 wrap·잘림 0·44px·scrollWidth 390, `(일 최대)` 표기, `코스 문구 복사` 내용·`복사됨 ✓` 2초 복귀·execCommand fallback). 스크린샷 `verify/v31_home_1280.png` · `verify/v31_home_mobile_390.png` · `verify/v31_course_result_1280.png` (+ 커밋본 `docs/screenshots/v3_*.jpg` 9장 갱신).
 
 
 # 2. 공모전과 심사 기준

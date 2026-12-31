@@ -1,14 +1,14 @@
-# 온닮이 랭크 대전 v3.0 (Ondarmi Rank Battle) — 오늘 날씨 × AI 추천 코스 플래너
+# 온닮이 랭크 대전 v3.1 (Ondarmi Rank Battle) — 오늘 날씨 × AI 추천 코스 · 실시간 날씨 연동 플래너
 
-**오늘 날씨(Open-Meteo 실시간) × GenRank.com AI 추천 랭킹으로 30초 만에 3단계 코스를 짜 주고, .ics 캘린더 · 지도 링크 · 단톡방 공유 카드 PNG까지 바로 내려받는 웹 플래너**입니다. "비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 연인·친구와 어디 가서 뭘 먹고 볼지 30초 만에 정하고 단톡방에 공유하려는 2030" 한 사람·한 순간을 위한 도구입니다.
+**오늘 날씨(Open-Meteo 실시간) × GenRank.com AI 추천 랭킹으로 30초 만에 3단계 코스를 짜 주고, .ics 캘린더 · 지도 링크 · 단톡방 공유 카드 PNG · 코스 문구 복사까지 바로 내려받는 웹 플래너**입니다. "비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 연인·친구와 어디 가서 뭘 먹고 볼지 30초 만에 정하고 단톡방에 공유하려는 2030" 한 사람·한 순간을 위한 도구입니다.
 
 - **지금 바로 사용(배포 URL)**: <https://startupinsight108-pixel.github.io/ondarmi-rank-battle/> — 설치·로그인 없음, 브라우저에서 열면 바로 날씨 카드가 뜹니다.
 - **로컬 실행**: `python3 -m http.server 8000` → <http://localhost:8000/index.html> (정적 파일만으로 동작, 빌드 도구·프레임워크 없음)
-- **GenRank.com API v2 — 3개 경로 · 22회** (v3.0 추가 호출 0회): `GET /categories?language=ko&limit=1000` ×1 · `GET /runs?language=ko` ×1 · `GET /categories/{key}/rankings?language=ko` ×20 · 측정 주 **2026-12-27** · 방법론 **v7.3** · 출처: GenRank.com
+- **GenRank.com API v2 — 3개 경로 · 22회** (v3.1 추가 호출 0회): `GET /categories?language=ko&limit=1000` ×1 · `GET /runs?language=ko` ×1 · `GET /categories/{key}/rankings?language=ko` ×20 · 측정 주 **2026-12-27** · 방법론 **v7.3** · 출처: GenRank.com
 - **외부 API — Open-Meteo** (`https://api.open-meteo.com/v1/forecast`, 무료·API 키 없음·CORS 허용): `current=temperature_2m,precipitation,weather_code,wind_speed_10m` + `daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` · `timezone=Asia/Seoul` · `forecast_days=3`
 - **제작**: 존킴(Johnkim) · **출품**: GenRank.com 개발·영상 공모전 2027 — 개발 트랙 (참가 번호 1150) · 저장소: <https://github.com/startupinsight108-pixel/ondarmi-rank-battle>
 
-## 빈 결과 · 느린 응답 · API 오류 처리 (v3.0 실제 코드)
+## 빈 결과 · 느린 응답 · API 오류 처리 (v3.1 실제 코드)
 
 | 상황 | 실제 동작 · 문구 | 코드 위치 (`assets/js/planner.js` · `game.js`) |
 | --- | --- | --- |
@@ -26,10 +26,23 @@
 | --- | --- |
 | 팔레트 (`assets/css/game.css` `:root`) | 한지 `--hanji #f6efe2` · 먹빛 `--ink #1c1813` · 금박 `--gold #c99c4e` · 주홍 인장 `--crimson #a63429` · 청자 `--celadon #6f9b82` |
 | 서체 | `--serif` Noto Serif CJK KR → Noto Serif KR → Nanum Myeongjo → Batang (제목·브랜드명) / `--sans` Noto Sans CJK KR → Noto Sans KR → Apple SD Gothic Neo → Malgun Gothic (본문·칩·버튼) — 웹폰트 파일 배포 없음 |
-| 모바일 390×844 실측 | 가로 스크롤 0 (`documentElement.scrollWidth 390 = innerWidth` · 홈·코스 화면) · 첫 화면에 날씨 카드 + 지역/날짜/일정/동행 칩 + `30초 코스 만들기` 버튼이 스크롤 없이 들어옴(버튼 아래 끝 794px < 844px) · 터치 44px↑ |
+| 모바일 390×844 실측 | 가로 스크롤 0 (`documentElement.scrollWidth 390 = innerWidth` · 홈·코스 화면) · 첫 화면에 날씨 카드 + 지역(9개 칩이 2줄로 wrap, 가로 잘림 0)/날짜/일정/동행 칩 + `30초 코스 만들기` 버튼이 스크롤 없이 들어옴(안내 문구 아래 끝 827px < 844px) · 터치 44px↑ |
 | 대표 화면 | `docs/screenshots/v3_home_1280.jpg` (첫 화면 1280×720) · `docs/screenshots/v3_course_result_1280.jpg` (코스 결과) · `docs/screenshots/v3_home_mobile_390.jpg` (모바일) · `docs/screenshots/v3_sharecard.jpg` (공유 카드 1080×1080) · `docs/screenshots/v3_course_mobile_390.jpg` · `docs/screenshots/v3_weather_fallback_1280.jpg` · `docs/screenshots/v3_weather_timeout_1280.jpg` · `docs/screenshots/v3_empty_search_1280.jpg` |
 
-![첫 화면 v3.0](docs/screenshots/v3_home_1280.jpg)
+![첫 화면 v3.1](docs/screenshots/v3_home_1280.jpg)
+
+---
+
+## v3.1 — 심사위원 눈 검수로 적발한 UI·문구 4종 보완 (기능·데이터·313페이지 SEO 100% 보존)
+
+| # | 보완 | v3.0 → v3.1 | 확인 위치 |
+| --- | --- | --- | --- |
+| 1 | **제목 빨간 선 관통 제거** | `h1` 강조 span(`AI 추천 코스`)의 주홍 `::after` 취소선을 없애고, 배경 그라데이션을 글자 상자 아래 패딩 영역(**3~4px**, 바닥 `-4px` 상당)에만 그립니다. 데스크톱 1280×720·모바일 390×844 둘 다 글자 관통 0 | `assets/css/game.css` `.planner-copy h1 .t-sub` |
+| 2 | **모바일 지역 칩 가로 잘림 해소** | 모바일 `.chips`를 `flex-wrap: wrap`으로 바꿔 지역 9개 칩(서울·남양주·구리·인천·대전·대구·광주·부산·제주·현재 위치)이 **2줄**로 펼쳐져 전부 한눈에 보입니다. 가로 스크롤 0(`scrollWidth === 390`), 터치 높이 44px↑. 라벨은 왼쪽 30px 열에 두어 4줄 칩이 뷰포트(844px) 안에 들어옵니다 | `assets/css/game.css` `@media (max-width: 720px)` `.p-row` `.chips` |
+| 3 | **히어로 주인공 제목 전환** | 큰 `h1` = **`오늘 날씨 × AI 추천 코스`**, 부제 = **`온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너`**. "또 랭크 대전 게임인가?"라는 중복 인상을 없애고 첫 화면에서 플래너 정체성이 먼저 보입니다. `build_pages.py`·`README.md`·`og-cover.png`·`PROPOSAL.md` 버전 표기 v3.1 일치 | `scripts/build_pages.py` `build_root()` · `scripts/make_og.py` · `docs/PROPOSAL.md` |
+| 4 | **날씨 신뢰도 + 단톡방 복붙 버튼** | ① 날씨 카드·"왜 오늘 이 코스인가"·코스 요약·보관함·공유 카드의 `강수확률 XX%` 뒤에 **`(일 최대)`** 표기 — Open-Meteo `daily.precipitation_probability_max`(그날 하루 최댓값)임을 분명히 해 "구름 조금인데 강수확률 100%"의 오해를 막습니다. ② 코스 결과 하단 `단톡방 공유 카드 PNG` 옆에 **`코스 문구 복사`** 버튼 — 날짜·지역·날씨(일 최대 강수확률 포함)·3단계 업종/브랜드/점수·지도/GenRank 원문 링크·배포 URL을 클립보드에 복사, 버튼이 **`복사됨 ✓`** 로 2초간 바뀝니다. 클립보드 API 실패 시 `textarea` + `execCommand('copy')` fallback | `assets/js/planner.js` `whySentence()` `weatherSummary()` `renderWeatherCard()` `courseShareText()` `copyCourseText()` `copyTextFallback()` |
+
+**v3.1 Playwright 검증**: `python3 tests/verify_playwright_v3.py` → **160개 검사 · 실패 0** (v3.0 140개 → 160개, v3.1 검사 22개 포함: 히어로 h1·부제, 밑줄 위치/미관통, 모바일 9칩 wrap·잘림 0·44px·scrollWidth 390, `(일 최대)` 표기, `코스 문구 복사` 클립보드 내용·`복사됨 ✓` 2초 복귀·execCommand fallback) · 콘솔 error 0 · 가로 스크롤 0. 스크린샷 `verify/v31_home_1280.png` · `verify/v31_home_mobile_390.png` · `verify/v31_course_result_1280.png` (+ `verify/v3_*.png`, 커밋본 `docs/screenshots/v3_*.jpg` 9장 갱신).
 
 ---
 
@@ -64,7 +77,7 @@ v2.0은 "순위를 표와 지도로 다시 보여 주고 변동을 세는 화면
 - 첫 화면 구성(스크롤 0, 1280×720 · 390×844 모두 뷰포트 안 실측): `오늘 날씨` 카드 → `지역` → `날짜`(오늘/내일/주말) → `일정`(밤/반나절/하루 종일) → `동행`(혼자/연인·친구/가족·반려동물) → `30초 코스 만들기` 버튼.
 - 재방문 장치: localStorage **코스 보관함**(최근 12개, `ondarmi-rank-battle:v3:planner-courses`) — 이전 날씨·날짜의 코스를 눌러 다시 열기 · **조건 기억**(`…v3:planner-prefs`) · 코스 브랜드 **북마크**는 기존 `내 브랜드 북마크`와 같은 저장소를 씁니다.
 
-### 0-4. v3.0 검증 결과 (Playwright 실제 클릭 **140개 검사 · 실패 0**)
+### 0-4. 검증 결과 (Playwright 실제 클릭 **160개 검사 · 실패 0** — v3.1 보완 22개 검사 포함)
 
 `python3 tests/verify_playwright_v3.py` → `verify/report_v3.json` · `verify/v3_*.png`
 
@@ -76,16 +89,16 @@ v2.0은 "순위를 표와 지도로 다시 보여 주고 변동을 세는 화면
 
 ---
 
-## 1. 누구를 위한, 언제 쓰는 도구인가 — 타깃과 순간 (v3.0 1순위 사용자)
+## 1. 누구를 위한, 언제 쓰는 도구인가 — 타깃과 순간 (v3.1 1순위 사용자)
 
 | | 내용 |
 | --- | --- |
-| **타깃** | 비·눈이나 영하로 떨어진 금요일 밤, 내일 주말에 **연인·친구와 어디 가서 뭘 먹고 볼지** 30초 만에 정해 **단톡방에 공유**하려는 **2030** — v3.0 첫 화면의 1순위 사용자 |
+| **타깃** | 비·눈이나 영하로 떨어진 금요일 밤, 내일 주말에 **연인·친구와 어디 가서 뭘 먹고 볼지** 30초 만에 정해 **단톡방에 공유**하려는 **2030** — v3.1 첫 화면의 1순위 사용자 |
 | **순간** | 날씨가 바뀌었거나 주말이 다가온 순간. 앱을 열면 **오늘(또는 내일·주말) 실제 날씨**가 먼저 보이고 `30초 코스 만들기` 한 번으로 3단계 코스가 나옵니다 |
 | **30초 코스** | ① 지역·날짜·일정·동행 칩 고르기 → ② `30초 코스 만들기` → ③ `.ics` 캘린더 저장 · 지도 링크 · 단톡방 공유 카드 PNG · 보관함 자동 저장 |
 | **재방문 이유** | 코스 보관함(localStorage)에 날짜·날씨별 코스가 쌓이고, 조건(지역·날짜·일정·동행)을 기억합니다. 코스 브랜드는 `내 브랜드 북마크`와 같은 저장소에 저장됩니다 |
 
-![첫 화면 v3.0](docs/screenshots/v3_home_1280.jpg)
+![첫 화면 v3.1](docs/screenshots/v3_home_1280.jpg)
 
 v2.0의 판도 도구(소상공인·마케터용 1분 판도 브리핑 · 이변 TOP · 5라운드 판도 대결)는 v3.0에서도 **`#weekly` 밴드와 서브 내비게이션(오늘 코스 플래너 / 이번 주 판도 / 이변 TOP / 판도 지도 / 코스 보관함 / 내 북마크)** 에 그대로 남아 있습니다. 스크롤을 내리면 v2.0의 **3대 즉시 액션**이 있습니다.
 
@@ -269,8 +282,8 @@ Base URL: `https://www.genrank.com/api/v2` · 인증: `Authorization: Bearer $GE
 export GENRANK_API_KEY="..."          # 환경 변수로만 전달 (파일·저장소에 기록 금지)
 python3 scripts/fetch_genrank.py      # data/genrank_snapshot.json 갱신 (22콜)
 python3 scripts/build_pages.py        # insights.json 계산 + index.html · cat/* · brand/* · sitemap.xml · robots.txt 재생성
-python3 scripts/make_og.py            # (선택) assets/og/og-cover.png 재생성 (v3.0 문구)
-python3 tests/verify_playwright_v3.py # v3.0 실제 클릭 검증 140개 검사 (Open-Meteo 실호출 + 실패/느림/타임아웃 mock)
+python3 scripts/make_og.py            # (선택) assets/og/og-cover.png 재생성 (v3.1 문구)
+python3 tests/verify_playwright_v3.py # v3.1 실제 클릭 검증 160개 검사 (Open-Meteo 실호출 + 실패/느림/타임아웃 mock + v3.1 보완 22개)
 python3 tests/legacy_v2_verify_playwright.py  # (기록용) v2.0 시절 223개 검사 — 첫 화면 3대 액션이 히어로에 있던 v2 레이아웃 기준
 ```
 
@@ -287,14 +300,14 @@ python3 -m http.server 8000
 # 선택전:    http://localhost:8000/index.html?cat=places-cafes&mode=duel
 ```
 
-### 검증 (Playwright — v3.0 실제 클릭 140개 검사, 실패 0)
+### 검증 (Playwright — v3.1 실제 클릭 160개 검사, 실패 0)
 
 ```bash
 python3 tests/verify_playwright_v3.py
-# 결과: verify/report_v3.json · verify/v3_home_1280.png · verify/v3_course_result_1280.png · verify/v3_home_mobile_390.png · verify/v3_*.png
+# 결과: verify/report_v3.json · verify/v31_home_1280.png · verify/v31_home_mobile_390.png · verify/v31_course_result_1280.png · verify/v3_*.png
 ```
 
-v3.0 검증 범위는 위 `0-4` 절에 있습니다. 아래는 v2.0 시절 검증 범위(기록용 — `tests/legacy_v2_verify_playwright.py`, 223개 검사):
+v3.1 검증 범위는 위 v3.1 절·`0-4` 절에 있습니다. 아래는 v2.0 시절 검증 범위(기록용 — `tests/legacy_v2_verify_playwright.py`, 223개 검사):
 
 검증 범위: 데스크톱 1280×720 / 모바일 390×844 가로 넘침 0 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0 · 첫 화면 3대 액션 뷰포트 안 · 이변 10행·판도 지도 20행·업종 20개 각각 원문 링크와 측정 주 · 인사이트 수치(0.04점·0.1%·31.8%·혼전, 26.36·13.4%·33.4%·경합, 추격 0.04점 부족·99.9%, 2위 26.36점 부족·86.6%) 스냅샷 대조 · 북마크·관심 업종·스탬프 localStorage 및 새로고침 유지 · 5라운드 완주 → 결과 → 이어서 할 일 · 선택전 · 딥링크 3종 · 업종·브랜드 페이지 · 빈 검색 / 실패 / 타임아웃 / 느린 응답 상태 UI.
 
@@ -303,23 +316,23 @@ v3.0 검증 범위는 위 `0-4` 절에 있습니다. 아래는 v2.0 시절 검�
 ## 7. 디렉터리 구조
 
 ```
-index.html                     v3.0 본체(플래너 히어로 + 코스 결과) + JS 없이도 읽히는 1분 판도 두루마리 (빌드 산출물)
+index.html                     v3.1 본체(플래너 히어로 + 코스 결과) + JS 없이도 읽히는 1분 판도 두루마리 (빌드 산출물)
 cat/{key}/index.html           업종별 정적 페이지 20개 — 1분 판도 카드·추격 격차 열·이번 주 변동 (빌드 산출물)
 brand/{id}/index.html          브랜드별 정적 페이지 292개 — 순위·추격 난이도·변동·원문 링크 (빌드 산출물)
 data/genrank_snapshot.json     GenRank.com API v2 수집 스냅샷 (측정 주 2026-12-27, 실응답)
 data/insights.json             실제 응답에서 자동 계산한 파생 지표 (격차·점유율·판정·변동·추격)
 assets/css/game.css            한지·먹빛·금박·주홍 스타일 + v3 플래너(날씨 카드·칩·코스 카드·보관함) + v2 판도 게이지·브리핑·이어 할 일
 assets/js/game.js              v2 로직 (1분 브리핑·이변·북마크·스탬프·상태 UI·대결·선택전) + planner.js에 공개하는 핸들(window.OndarmiRankBattle)
-assets/js/planner.js           v3.0 플래너 로직 — Open-Meteo 호출·날씨 모드 판정·36칸 코스 규칙표·.ics·공유 카드 canvas·보관함
+assets/js/planner.js           v3.1 플래너 로직 — Open-Meteo 호출·날씨 모드 판정·36칸 코스 규칙표·.ics·공유 카드 canvas·코스 문구 복사·보관함
 assets/chars/*.webp            온닮이 캐릭터 6장 (자체 자산 · MIT 제외)
-assets/og/og-cover.png         1200×630 공유 이미지 (v3.0 문구 · 오늘 날씨 × AI 추천 코스 플래너)
+assets/og/og-cover.png         1200×630 공유 이미지 (v3.1 문구 · 오늘 날씨 × AI 추천 코스 플래너)
 scripts/insights.py            스냅샷 → 파생 지표 계산 (단일 출처)
 scripts/fetch_genrank.py       API 수집 스크립트
 scripts/build_pages.py         정적 HTML·insights.json·sitemap·robots·_headers 빌드
 scripts/make_og.py             OG 이미지 생성
-docs/PROPOSAL.md               출품 기획서 (v3.0 변경점 섹션 + v2.0 섹션 포함)
-docs/screenshots/              README·기획서용 스크린샷 (v3_*.jpg = v3.0 대표 화면 9장)
-tests/verify_playwright_v3.py  v3.0 실제 클릭 검증 스크립트 (140 검사)
+docs/PROPOSAL.md               출품 기획서 (v3.1·v3.0 변경점 섹션 + v2.0 섹션 포함)
+docs/screenshots/              README·기획서용 스크린샷 (v3_*.jpg = v3.1 대표 화면 9장)
+tests/verify_playwright_v3.py  v3.1 실제 클릭 검증 스크립트 (160 검사)
 tests/legacy_v2_verify_playwright.py  (기록용) v2.0 시절 검증 스크립트 (223 검사)
 docs/github-workflows/refresh-genrank.yml  주간 자동 갱신 워크플로 템플릿
 ```
