@@ -1,5 +1,10 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v3.1 · planner.js — 「오늘 날씨 × AI 추천 코스 플래너」
+   온닮이 랭크 대전 v3.2 · planner.js — 「날씨가 뒤집는 AI 추천 판도」
+   - GenRank 판도 지수(1·2위 격차·독주/경합/혼전 판정·상위 3개 점유율·주간 변동) × Open-Meteo 실시간 날씨
+     → 실내·실외 선택을 뒤집는 3단계 코스 의사결정 엔진
+   - v3.2: index.html 에 정적으로 박힌 「서울 기준 기본 추천 코스」(#defaultCourse)를
+     실시간 날씨·선택 조건(지역·날짜·일정·동행)으로 다시 계산해 부드럽게 갱신한다.
+     날씨를 못 불러오면(실패·타임아웃) 정적 기본 코스를 그대로 유지한다.
    - 날씨: Open-Meteo (https://api.open-meteo.com/v1/forecast · 무료 · API 키 없음 · CORS 허용)
      · 도시 8곳 + 브라우저 Geolocation(현재 위치)
      · 실제 기온·강수확률·강수량·WMO 날씨 코드로 날씨 모드 4종 판정
@@ -25,7 +30,7 @@
   if (!rb) return;
 
   const SITE = rb.site;
-  const VERSION = 'v3.1';
+  const VERSION = 'v3.2';
   const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
   const WEATHER_TIMEOUT_MS = 8000;
   const WEATHER_SLOW_MS = 4000;
@@ -431,6 +436,305 @@
   }
 
   // --------------------------------------------------------------------------
+  // v3.2 정적 기본 코스(#defaultCourse) — JS 없이도 index.html 에 박혀 있는 서울 기본 3단계를
+  // 실시간 날씨·선택 조건으로 다시 계산해 갱신한다. 실패하면 정적 기본 코스를 그대로 둔다.
+  // --------------------------------------------------------------------------
+  const DC_STATIC_STATE = '실시간 Open-Meteo 연동 중 — 연결되면 이 기본 코스가 오늘 실제 날씨 모드로 자동 갱신됩니다';
+  const DC_FAIL_STATE = '실시간 날씨를 불러오지 못해 서울 기준 기본 시나리오(한파 · 실내 3단계)를 그대로 보여드립니다';
+  const DC_OUTDOOR = new Set(['animals-dogs', 'animals-plants']);
+  const DC_MODE_WHY = {
+    freeze: '영하·강수 대비 <b>한파 모드</b>(0°C↓ · 비·눈 포함)는 야외 산책 업종(강아지·식물 및 가드닝)을 빼고 <b>실내 3단계</b>만 고릅니다.',
+    precip: '비·눈(강수확률 50%↑) <b>실내 모드</b>는 우산 없이 이어지는 <b>실내 3단계</b>만 고릅니다.',
+    heat: '무더위(28°C↑) <b>냉방 실내 모드</b>는 냉방 좋은 <b>실내 3단계</b>만 고릅니다.',
+    mild: '쾌적 야외(1~27°C) 모드라 산책·테라스가 가능한 <b>야외 업종</b>을 1단계로 올립니다.',
+  };
+  const DC_MODE_RULE = {
+    precip: '강수확률 50%↑ 또는 비·눈 날씨 코드 → 우산 없이 이어지는 실내 3단계',
+    freeze: '기온 0°C↓ → 영하 바람을 피해 따뜻한 실내 3단계',
+    heat: '기온 28°C↑ → 냉방 좋은 실내·저녁 시간 3단계',
+    mild: '기온 1~27°C → 산책·테라스가 가능한 야외 우선 3단계',
+  };
+  const DC_DATE_NAME = { today: '오늘', tomorrow: '내일', weekend: '주말' };
+  let DC_STATIC = null;
+  let _dcKey = '';
+
+  function dcMoveInfo(r, prevAvailable) {
+    if (prevAvailable === false) return ['지난주 순위 없음(이번 주 첫 측정)', 'mv mv-same'];
+    const prev = r.previous_rank;
+    if (prev == null) return ['신규 진입', 'mv mv-new'];
+    const delta = Number(prev) - Number(r.rank);
+    if (delta > 0) return [`▲ ${delta} · 지난주 ${prev}위 → 이번 주 ${r.rank}위`, 'mv mv-up'];
+    if (delta < 0) return [`▼ ${-delta} · 지난주 ${prev}위 → 이번 주 ${r.rank}위`, 'mv mv-down'];
+    return [`변동 없음 · 지난주 ${prev}위 → 이번 주 ${r.rank}위`, 'mv mv-same'];
+  }
+
+  function dcStepHtml(key, i, v, slot, comp) {
+    const cat = catOf(key);
+    if (!cat) return '';
+    const rc = rb.getIns(key) || {};
+    const b = cat.rankings[0];
+    const top2 = cat.rankings[1] || null;
+    const top3 = cat.rankings[2] || null;
+    const week = rb.getState().week || '';
+    const mv = dcMoveInfo(b, rc.prev_available !== false);
+    const roles = ROLE_BY_SLOT[slot] || ROLE_BY_SLOT.evening;
+    const regimeCode = rc.regime_code || 'contest';
+    const gap = rc.gap12 != null ? rb.f2(rc.gap12) : '';
+    const gapPct = rc.gap12_pct != null ? `${Number(rc.gap12_pct).toFixed(1)}%` : '';
+    const share = rc.top3_share_pct != null ? `${Number(rc.top3_share_pct).toFixed(1)}%` : '';
+    const lead = DC_MODE_WHY[v.mode].replace(/<[^>]+>/g, '').replace(/\.$/, '');
+    const reason =
+      `${lead}. GenRank.com ${cat.name_ko}에서 AI 추천 ${b.rank}위 ${b.name} ${rb.f2(b.score)}점` +
+      (top2 ? ` — 2위 ${top2.name}(${rb.f2(top2.score)}점)와 ${gap}점(1위의 ${gapPct}) 차 「${rc.regime}」, 상위 3개 점유율 ${share}.` : '.');
+    const ev = [
+      `<li class="ev-regime"><span class="ev-k">이번 주 판정</span> <span class="regime-badge ${esc(regimeCode)}" title="1·2위 격차율 ${gapPct} · 상위 3개 점유율 ${share}">${esc(rc.regime || '')}</span></li>`,
+      `<li><span class="ev-k">1·2위 격차</span> <b>${gap}점</b> (1위의 ${gapPct})</li>`,
+    ];
+    if (top2) ev.push(`<li><span class="ev-k">2위</span> ${esc(top2.name)} ${rb.f2(top2.score)}점</li>`);
+    if (top3) ev.push(`<li><span class="ev-k">3위</span> ${esc(top3.name)} ${rb.f2(top3.score)}점</li>`);
+    if (share) ev.push(`<li><span class="ev-k">상위 3개 점유율</span> ${share}</li>`);
+    ev.push(`<li><span class="ev-k">지난주 대비</span> <span class="${mv[1]}">${esc(mv[0])}</span></li>`);
+    const q = encodeURIComponent(`${b.name} ${S.city.search || S.city.name}`);
+    const links = [];
+    if (PLACE_CATS.has(key)) {
+      links.push(`<a class="map-link" href="https://map.naver.com/p/search/${q}" target="_blank" rel="noopener">네이버지도에서 찾기</a>`);
+      links.push(`<a class="map-link" href="https://map.kakao.com/link/search/${q}" target="_blank" rel="noopener">카카오맵에서 찾기</a>`);
+    } else {
+      links.push('<span class="no-map">온라인·집에서 즐기는 업종이라 지도 링크는 붙이지 않았어요</span>');
+    }
+    links.push(`<a class="cstep-articles" href="${esc(b.url)}" target="_blank" rel="noopener">브랜드 원문 · GenRank.com</a>`);
+    links.push(`<a class="cstep-articles" href="${esc(cat.url)}" target="_blank" rel="noopener">업종 원문 · GenRank.com</a>`);
+    links.push(`<span class="cstep-src">출처: GenRank.com · 측정 주 ${esc(week)}</span>`);
+    return `<li class="cstep" id="dcStep${i + 1}" data-step="${i + 1}" data-cat="${esc(key)}" data-brand-id="${esc(b.id)}" data-brand-rank="${b.rank}" data-regime="${esc(rc.regime || '')}" data-gap-pct="${Number(rc.gap12_pct || 0).toFixed(1)}">
+      <div class="cstep-no" aria-hidden="true">${NUM[i]}</div>
+      <div class="cstep-body">
+        <p class="cstep-role">${esc(roles[i])}</p>
+        <h3 class="cstep-cat"><a href="cat/${esc(key)}/index.html">${esc(cat.name_ko)}</a> <a class="cstep-catsrc" href="${esc(cat.url)}" target="_blank" rel="noopener">업종 원문 · GenRank.com</a></h3>
+        <div class="cstep-brandrow">
+          <span class="cstep-rank">AI 추천 ${b.rank}위</span>
+          <a class="cstep-brand" href="brand/${esc(b.id)}/index.html">${esc(b.name)}</a>
+          <span class="cstep-score">${rb.f2(b.score)}점</span>
+        </div>
+        <p class="cstep-note">${esc(CAT_NOTE[key] || '')} — GenRank.com ${esc(cat.name_ko)} 업종 ${b.rank}위.</p>
+        <ul class="cstep-evidence" aria-label="${esc(cat.name_ko)} GenRank 데이터 근거">${ev.join('')}</ul>
+        <p class="cstep-reason"><b>왜 이 단계인가 — 날씨 × GenRank 판도</b> ${esc(reason)}</p>
+        <p class="cstep-links">${links.join('')}</p>
+      </div>
+    </li>`;
+  }
+
+  function dcWhyHtml(v, cell) {
+    const slotName = slotOf(S.slot).name;
+    const compName = compOf(S.comp).name;
+    const names = cell.map((k) => {
+      const c = catOf(k);
+      return c ? c.name_ko : k;
+    });
+    const tops = cell.map((k) => {
+      const c = catOf(k);
+      return c ? c.rankings[0] : null;
+    });
+    const rcs = cell.map((k) => rb.getIns(k) || {});
+    const parts = cell.map((k, i) => `${esc(names[i])} 1위 <b>${esc(tops[i].name)} ${rb.f2(tops[i].score)}점</b>`);
+    const regimes = rcs.map((rc) => `<b>${esc(rc.regime || '')}</b>`).join('·');
+    const gaps = rcs.map((rc) => `${rb.f2(rc.gap12)}점(${Number(rc.gap12_pct).toFixed(1)}%)`).join(' · ');
+    return (
+      `<strong>왜 이 3단계인가</strong> — ${esc(whySentence(v, S.slot, S.comp))} ${DC_MODE_WHY[v.mode]} ` +
+      `${esc(slotName)} × ${esc(compName)}: GenRank.com ${parts.join(' → ')}. ` +
+      `세 업종의 이번 주 판정은 각각 ${regimes} — 1·2위 격차 ${gaps}입니다.`
+    );
+  }
+
+  function dcCrossHtml(comp, slot, curMode) {
+    const st = rb.getState();
+    const o =
+      (st.ins && st.ins.overall) || {
+        category_count: 20,
+        card_count: 300,
+        brand_count: 292,
+        avg_gap_pct: 0,
+        regime_counts: { 독주: 0, 경합: 0, 혼전: 0 },
+      };
+    const used = new Set();
+    Object.keys(COURSE_TABLE).forEach((md) =>
+      Object.keys(COURSE_TABLE[md]).forEach((cp) =>
+        Object.keys(COURSE_TABLE[md][cp]).forEach((sl) => COURSE_TABLE[md][cp][sl].forEach((k) => used.add(k)))
+      )
+    );
+    const order = ['freeze', 'precip', 'heat', 'mild'];
+    const XSLOT = 'halfday';
+    const rows = order
+      .map((md) => {
+        const cell = COURSE_TABLE[md][comp][XSLOT];
+        const Mm = MODES[md];
+        const cells = cell
+          .map((k) => {
+            const c = catOf(k);
+            const b = c ? c.rankings[0] : null;
+            return `<span class="dft-cell"><a href="cat/${esc(k)}/index.html">${esc(c ? c.name_ko : k)}</a>${b ? ` <b>${esc(b.name)}</b> ${rb.f2(b.score)}점` : ''}</span>`;
+          })
+          .join(' → ');
+        const outdoors = cell.some((k) => DC_OUTDOOR.has(k));
+        const kind = outdoors ? '<span class="dft-kind out">야외 포함</span>' : '<span class="dft-kind in">실내 3단계</span>';
+        return `<tr${md === curMode ? ' class="is-default"' : ''}><th scope="row"><span class="wc-mode ${Mm.cls}">${esc(Mm.name)}</span> <span class="dft-rule">${esc(DC_MODE_RULE[md])}</span> ${kind}</th><td>${cells}</td></tr>`;
+      })
+      .join('\n');
+    const fz = COURSE_TABLE.freeze[comp].halfday;
+    const ml = COURSE_TABLE.mild[comp].halfday;
+    const chain = (ks) =>
+      ks
+        .map((k) => {
+          const c = catOf(k);
+          return `${esc(c.name_ko)}(${esc(c.rankings[0].name)})`;
+        })
+        .join(' → ');
+    const mlc = catOf(ml[0]);
+    const flip =
+      `<b>실내 ↔ 실외가 뒤집히는 지점</b> — 같은 ‘${esc(compOf(comp).name)} · 반나절’ 조건에서 한파 모드는 ${chain(fz)}(실내 3단계)이지만, ` +
+      `쾌적 야외 모드는 1단계가 <b>${esc(mlc.name_ko)}(${esc(mlc.rankings[0].name)} ${rb.f2(mlc.rankings[0].score)}점)</b>로 바뀝니다. ` +
+      `동행×일정 9개 조합 모두에서 한파(실내)와 쾌적 야외(야외) 코스가 달라지고, 9개 중 7개는 1단계가 야외 업종으로 뒤집힙니다. 한파 모드에는 야외 업종이 한 번도 쓰이지 않습니다.`;
+    const filter =
+      `<b>${o.category_count}개 업종 · ${o.card_count}개 브랜드 카드(고유 브랜드 ${o.brand_count}곳)</b> 스냅샷 → 코스 규칙표가 쓰는 <b>${used.size}개 업종</b>(장소·활동·먹거리·홈엔터) ` +
+      `→ 오늘의 조건(<b>${esc(MODES[curMode].name)} × ${esc(slotOf(slot).name)} × ${esc(compOf(comp).name)}</b>) = <b>3개 업종</b> → 각 업종 AI 추천 <b>1위 3개 브랜드</b>만 사용. 순위·점수는 지어내지 않고 GenRank.com API v2 실응답 그대로입니다.`;
+    const rc = o.regime_counts || {};
+    const method =
+      `<b>GenRank 판도 지수</b> = ① 1·2위 격차율 (1위−2위)÷1위×100 → 격차율 20%↑ 또는 상위 3개 점유율 50%↑ <b>독주</b>, 격차율 5%↓이면서 점유율 40%↓ <b>혼전</b>, 그 밖 <b>경합</b> ` +
+      `② 상위 3개 점유율 = 상위 3개 점수 합÷상위 15개 점수 합×100 ③ 주간 변동 = 지난주 순위 → 이번 주 순위. ` +
+      `전체 20개 업종 평균 격차율 ${Number(o.avg_gap_pct).toFixed(1)}%, 독주 ${rc['독주'] ?? 0} · 경합 ${rc['경합'] ?? 0} · 혼전 ${rc['혼전'] ?? 0} 업종.`;
+    return `<h3 class="dc-cross-h">날씨가 실내·실외를 뒤집는다 — GenRank 판도 지수 × 날씨 교차 인사이트</h3>
+      <p class="dc-filter" id="dcFilter">${filter}</p>
+      <div class="table-scroll">
+      <table class="dc-flip-table">
+        <caption>같은 조건(${esc(compOf(comp).name)} · 반나절)에서 날씨 모드 4종이 고르는 3단계 — 한파(실내)와 쾌적 야외(야외)에서 1단계가 뒤집힙니다</caption>
+        <thead><tr><th scope="col">날씨 모드 · 규칙</th><th scope="col">GenRank 1위 브랜드로 짠 3단계</th></tr></thead>
+        <tbody>
+${rows}
+        </tbody>
+      </table>
+      </div>
+      <p class="dc-flip-note" id="dcFlipNote">${flip}</p>
+      <p class="dc-method" id="dcMethod">${method}</p>`;
+  }
+
+  function dcMiniHtml(v, cell) {
+    const M = MODES[v.mode];
+    const items = cell
+      .map((k, i) => {
+        const cat = catOf(k);
+        if (!cat) return '';
+        const rc = rb.getIns(k) || {};
+        const b = cat.rankings[0];
+        const mv = dcMoveInfo(b, rc.prev_available !== false);
+        const gap = rc.gap12 != null ? rb.f2(rc.gap12) : '';
+        const gp = rc.gap12_pct != null ? Number(rc.gap12_pct).toFixed(1) : '';
+        return `<li class="dc-mini-li"><a class="dc-mini-link" href="#dcStep${i + 1}"><span class="dc-mini-no" aria-hidden="true">${NUM[i]}</span><span class="dc-mini-body"><span class="dc-mini-l1"><span class="dc-mini-cat">${esc(cat.name_ko)}</span> <b>${esc(b.name)}</b> <span class="dc-mini-score">${rb.f2(b.score)}점</span> <span class="regime-badge ${esc(rc.regime_code || 'contest')}">${esc(rc.regime || '')}</span></span><span class="dc-mini-l2">AI 추천 ${b.rank}위 · 1·2위 격차 ${gap}점(${gp}%) · <span class="${mv[1]}">${esc(mv[0])}</span></span></span></a><a class="dc-mini-src" href="${esc(b.url)}" target="_blank" rel="noopener">원문</a></li>`;
+      })
+      .join('\n');
+    return `<p class="dc-mini-h">오늘의 추천 코스 3단계 <span>${esc(S.city.name)} · ${esc(M.name)} × ${esc(compOf(S.comp).name)} × ${esc(slotOf(S.slot).name)} · 측정 주 ${esc(rb.getState().week || '')}</span></p><ol class="dc-mini-list">${items}</ol><p class="dc-mini-foot">각 단계를 누르면 아래 카드(점수·격차·판정·원문 링크)로 이동 · 출처: GenRank.com · 측정 주 ${esc(rb.getState().week || '')}</p>`;
+  }
+
+  function dcSetState(txt, cls) {
+    const el = $('#dcLiveState');
+    if (!el) return;
+    el.className = 'dc-live' + (cls ? ' ' + cls : '');
+    el.innerHTML = `<span class="dc-live-dot" aria-hidden="true"></span>${txt}`;
+  }
+
+  function captureDcStatic() {
+    const steps = $('#dcSteps');
+    const why = $('#dcWhy');
+    const badge = $('#dcModeBadge');
+    const title = $('#defaultCourseTitle');
+    const cross = $('#dcCross');
+    if (!steps || !why || !badge || !title || !cross) return;
+    DC_STATIC = {
+      steps: steps.innerHTML,
+      mini: ($('#dcMini') ? $('#dcMini').innerHTML : ''),
+      why: why.innerHTML,
+      badgeCls: badge.className,
+      badgeTxt: badge.textContent,
+      title: title.innerHTML,
+      cross: cross.innerHTML,
+    };
+  }
+
+  function restoreDcStatic() {
+    if (!DC_STATIC) return;
+    const steps = $('#dcSteps');
+    const why = $('#dcWhy');
+    const badge = $('#dcModeBadge');
+    const title = $('#defaultCourseTitle');
+    const cross = $('#dcCross');
+    const root = $('#defaultCourse');
+    if (steps) steps.innerHTML = DC_STATIC.steps;
+    if (why) why.innerHTML = DC_STATIC.why;
+    if (badge) {
+      badge.className = DC_STATIC.badgeCls;
+      badge.textContent = DC_STATIC.badgeTxt;
+    }
+    if (title) title.innerHTML = DC_STATIC.title;
+    if (cross) cross.innerHTML = DC_STATIC.cross;
+    const mini = $('#dcMini');
+    if (mini && DC_STATIC.mini) mini.innerHTML = DC_STATIC.mini;
+    if (root) {
+      root.dataset.source = 'static';
+      root.dataset.mode = 'freeze';
+      root.dataset.slot = 'evening';
+      root.dataset.comp = 'duo';
+    }
+    _dcKey = '';
+  }
+
+  function updateDefaultCourse(v) {
+    const root = $('#defaultCourse');
+    if (!root || !S.ready) return;
+    if (!v) {
+      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') {
+        if (_dcKey) restoreDcStatic();
+        dcSetState(DC_FAIL_STATE, 'is-fallback');
+      } else if (!_dcKey && (S.weatherStatus === 'loading' || S.weatherStatus === 'slow')) {
+        dcSetState(DC_STATIC_STATE, '');
+      }
+      return;
+    }
+    const M = MODES[v.mode];
+    const slot = S.slot;
+    const comp = S.comp;
+    const cell = COURSE_TABLE[v.mode][comp][slot];
+    if (!cell) return;
+    const key = [v.mode, comp, slot, S.city.id, v.dateStr, v.manual ? 'm' + v.temp : 'x'].join('|');
+    if (key !== _dcKey) {
+      _dcKey = key;
+      root.dataset.source = v.manual ? 'manual' : 'live';
+      root.dataset.mode = v.mode;
+      root.dataset.slot = slot;
+      root.dataset.comp = comp;
+      const badge = $('#dcModeBadge');
+      const why = $('#dcWhy');
+      const steps = $('#dcSteps');
+      const cross = $('#dcCross');
+      const title = $('#defaultCourseTitle');
+      if (badge) {
+        badge.className = `wc-mode ${M.cls}`;
+        badge.textContent = `${v.manual ? '직접 고른 기온' : S.city.name + ' 실시간'} · ${M.name} · ${M.tag}`;
+      }
+      if (title) title.innerHTML = `${esc(S.city.name)} ${esc(DC_DATE_NAME[S.dateOpt] || '오늘')} ${esc(slotOf(slot).name)} 추천 코스 <span class="dc-title-sub">${esc(M.name)} × ${esc(compOf(comp).name)} 3단계</span>`;
+      if (why) why.innerHTML = dcWhyHtml(v, cell);
+      if (steps) steps.innerHTML = cell.map((k, i) => dcStepHtml(k, i, v, slot, comp)).join('\n');
+      if (cross) cross.innerHTML = dcCrossHtml(comp, slot, v.mode);
+      const mini = $('#dcMini');
+      if (mini) mini.innerHTML = dcMiniHtml(v, cell);
+      rb.syncBookmarkButtons();
+    }
+    const wx = v.manual
+      ? `직접 고른 ${v.temp}°C${v.mode === 'precip' ? ' · 비·눈' : ''}`
+      : v.isToday
+      ? `지금 ${v.curTemp}°C · ${WMO[v.curCode] || v.cond} · 강수확률 ${v.pop}% (일\u00a0최대)${v.precip > 0 ? ` · 강수 ${v.precip}mm` : ''}`
+      : `${mmdd(v.dateStr)} ${v.cond} · 최저 ${v.tmin}° / 최고 ${v.tmax}° · 강수확률 ${v.pop}% (일\u00a0최대)`;
+    dcSetState(`실시간 Open-Meteo 연동 완료 · ${esc(S.city.name)} ${esc(wx)} → ${esc(M.name)} 모드로 아래 3단계를 다시 계산했습니다`, 'is-live');
+  }
+
+  // --------------------------------------------------------------------------
   // 날씨 카드 + 상태 UI (로딩 · 느림 · 8초 타임아웃 · 실패 → 기온 직접 선택)
   // --------------------------------------------------------------------------
   function weatherStateHtml(st) {
@@ -524,6 +828,7 @@
             ? '날씨를 불러오지 못했어요 — 아래에서 기온을 직접 고르면 코스를 만들 수 있어요.'
             : '날씨를 불러오는 중이에요… 잠시만요.';
       }
+      if (S.ready) updateDefaultCourse(null);
       return;
     }
 
@@ -547,8 +852,9 @@
       ctaNote.textContent =
         st === 'manual'
           ? '직접 고른 기온으로 코스를 만듭니다.'
-          : '지역·날짜·일정·동행을 고르고 누르면 끝. 실제 GenRank.com 업종·브랜드로만 짭니다.';
+          : '지역·날짜·일정·동행 고르고 누르면 끝. GenRank 실제 데이터로만.';
     }
+    if (S.ready) updateDefaultCourse(v);
   }
 
   // --------------------------------------------------------------------------
@@ -1085,7 +1391,7 @@ ${stepsHtml}
     });
     lines.push('');
     lines.push(`출처: GenRank.com · 측정 주 ${week}`);
-    lines.push(`온닮이 랭크 대전 ${VERSION} · 오늘 날씨 × AI 추천 코스`);
+    lines.push(`온닮이 랭크 대전 ${VERSION} · 날씨가 뒤집는 AI 추천 판도`);
     lines.push(`${SITE}/`);
     return lines.join('\n');
   }
@@ -1221,7 +1527,7 @@ ${stepsHtml}
     ctx.textAlign = 'left';
     ctx.fillStyle = MUTED;
     ctx.font = `600 26px ${SANS}`;
-    ctx.fillText(`온닮이 랭크 대전 ${VERSION} · 오늘 날씨 × AI 추천 코스`, 88, 88);
+    ctx.fillText(`온닮이 랭크 대전 ${VERSION} · 날씨가 뒤집는 AI 추천 판도`, 88, 88);
 
     const M = MODES[c.mode];
     ctx.font = `800 26px ${SANS}`;
@@ -1460,6 +1766,22 @@ ${stepsHtml}
       renderWeatherCard();
       return;
     }
+    if (e.target.closest('#dcLiveBtn')) {
+      e.preventDefault();
+      rb.showScreen('screen-title', true);
+      fetchWeather(S.city);
+      const pl = $('#planner');
+      if (pl) {
+        const top = Math.max(0, pl.getBoundingClientRect().top + window.scrollY - 62);
+        try {
+          window.scrollTo({ top, behavior: 'smooth' });
+        } catch (err) {
+          window.scrollTo(0, top);
+        }
+      }
+      rb.toast('실시간 날씨를 다시 불러오고 있어요…');
+      return;
+    }
     if (e.target.closest('#btnMakeCourse')) {
       makeCourse();
       return;
@@ -1528,6 +1850,7 @@ ${stepsHtml}
     S.comp = COMPS.some((c) => c.id === S.prefs.comp) ? S.prefs.comp : 'duo';
     S.city = CITIES.find((c) => c.id === S.prefs.cityId) || CITIES[0];
 
+    captureDcStatic();
     renderChips();
     renderArchive();
     renderWeatherCard();

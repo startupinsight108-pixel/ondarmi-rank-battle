@@ -18,17 +18,19 @@ import json
 import os
 import shutil
 import sys
+import urllib.parse
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import insights as INS  # noqa: E402
+import course_table as CT  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_PATH = os.path.join(ROOT, "data", "genrank_snapshot.json")
 INS_PATH = os.path.join(ROOT, "data", "insights.json")
 SITE_URL = "https://startupinsight108-pixel.github.io/ondarmi-rank-battle"
-VERSION = "v3.1"
+VERSION = "v3.2"
 GAUGE_MAX = 50.0  # 판도 게이지 눈금 최대(격차율 %)
 
 esc = html.escape
@@ -136,6 +138,248 @@ def footer(root_prefix: str, snap: dict) -> str:
 
 
 # ----------------------------------------------------------------------------
+# v3.2 정적 기본 코스 (JS 없이도 index.html 본문에 완성되어 보이는 서울 기본 추천 3단계)
+# ----------------------------------------------------------------------------
+def brand_move(r: dict, prev_available: bool = True) -> tuple[str, str]:
+    """지난주 순위 → 이번 주 순위 변동 문구와 CSS 클래스."""
+    if not prev_available:
+        return "지난주 순위 없음(이번 주 첫 측정)", "mv mv-same"
+    prev = r.get("previous_rank")
+    if prev is None:
+        return "신규 진입", "mv mv-new"
+    delta = int(prev) - int(r["rank"])
+    if delta > 0:
+        return f"▲ {delta} · 지난주 {prev}위 → 이번 주 {r['rank']}위", "mv mv-up"
+    if delta < 0:
+        return f"▼ {-delta} · 지난주 {prev}위 → 이번 주 {r['rank']}위", "mv mv-down"
+    return f"변동 없음 · 지난주 {prev}위 → 이번 주 {r['rank']}위", "mv mv-same"
+
+
+def dc_step_html(i: int, key: str, snap_cat: dict, rc: dict, week: str, mode: str, slot: str) -> str:
+    """기본 코스 1단계 카드 — GenRank 실수치 근거·원문 링크·지도 링크·날씨×판도 선정 이유."""
+    name = snap_cat["name_ko"]
+    b = snap_cat["rankings"][0]
+    top2 = snap_cat["rankings"][1] if len(snap_cat["rankings"]) > 1 else None
+    top3 = snap_cat["rankings"][2] if len(snap_cat["rankings"]) > 2 else None
+    move_txt, move_cls = brand_move(b, rc.get("prev_available", True))
+    roles = CT.ROLE_BY_SLOT[slot]
+    role = roles[i]
+    note = CT.CAT_NOTE.get(key, "")
+    gap = f2(rc["gap12"])
+    gap_pct = f"{rc['gap12_pct']:.1f}%"
+    share = f"{rc['top3_share_pct']:.1f}%"
+    reason = (
+        f"{CT.MODE_REASON[mode]}. GenRank.com {esc(name)}에서 AI 추천 {b['rank']}위 "
+        f"{esc(b['name'])} {f2(b['score'])}점"
+        + (f" — 2위 {esc(top2['name'])}({f2(top2['score'])}점)와 {gap}점(1위의 {gap_pct}) 차 " if top2 else " — ")
+        + f"「{esc(rc['regime'])}」, 상위 3개 점유율 {share}."
+    )
+    ev = [
+        f'<li class="ev-regime"><span class="ev-k">이번 주 판정</span> {regime_badge(rc)}</li>',
+        f'<li><span class="ev-k">1·2위 격차</span> <b>{gap}점</b> (1위의 {gap_pct})</li>',
+    ]
+    if top2:
+        ev.append(f'<li><span class="ev-k">2위</span> {esc(top2["name"])} {f2(top2["score"])}점</li>')
+    if top3:
+        ev.append(f'<li><span class="ev-k">3위</span> {esc(top3["name"])} {f2(top3["score"])}점</li>')
+    ev.append(f'<li><span class="ev-k">상위 3개 점유율</span> {share}</li>')
+    ev.append(f'<li><span class="ev-k">지난주 대비</span> <span class="{move_cls}">{esc(move_txt)}</span></li>')
+    ev_html = "".join(ev)
+    links = []
+    if key in CT.PLACE_CATS:
+        q = urllib.parse.quote(f"{b['name']} 서울")
+        links.append(f'<a class="map-link" href="https://map.naver.com/p/search/{q}" target="_blank" rel="noopener">네이버지도에서 찾기</a>')
+        links.append(f'<a class="map-link" href="https://map.kakao.com/link/search/{q}" target="_blank" rel="noopener">카카오맵에서 찾기</a>')
+    else:
+        links.append('<span class="no-map">온라인·집에서 즐기는 업종이라 지도 링크는 붙이지 않았어요</span>')
+    links.append(f'<a class="cstep-articles" href="{esc(b["url"])}" target="_blank" rel="noopener">브랜드 원문 · GenRank.com</a>')
+    links.append(f'<a class="cstep-articles" href="{esc(snap_cat["url"])}" target="_blank" rel="noopener">업종 원문 · GenRank.com</a>')
+    links.append(f'<span class="cstep-src">출처: GenRank.com · 측정 주 {esc(week)}</span>')
+    return f'''<li class="cstep" id="dcStep{i + 1}" data-step="{i + 1}" data-cat="{esc(key)}" data-brand-id="{esc(b["id"])}" data-brand-rank="{b["rank"]}" data-regime="{esc(rc["regime"])}" data-gap-pct="{rc["gap12_pct"]:.1f}">
+      <div class="cstep-no" aria-hidden="true">{["一", "二", "三"][i]}</div>
+      <div class="cstep-body">
+        <p class="cstep-role">{esc(role)}</p>
+        <h3 class="cstep-cat"><a href="cat/{esc(key)}/index.html">{esc(name)}</a> <a class="cstep-catsrc" href="{esc(snap_cat["url"])}" target="_blank" rel="noopener">업종 원문 · GenRank.com</a></h3>
+        <div class="cstep-brandrow">
+          <span class="cstep-rank">AI 추천 {b["rank"]}위</span>
+          <a class="cstep-brand" href="brand/{esc(b["id"])}/index.html">{esc(b["name"])}</a>
+          <span class="cstep-score">{f2(b["score"])}점</span>
+        </div>
+        <p class="cstep-note">{esc(note)} — GenRank.com {esc(name)} 업종 {b["rank"]}위.</p>
+        <ul class="cstep-evidence" aria-label="{esc(name)} GenRank 데이터 근거">{ev_html}</ul>
+        <p class="cstep-reason"><b>왜 이 단계인가 — 날씨 × GenRank 판도</b> {esc(reason)}</p>
+        <p class="cstep-links">{"".join(links)}</p>
+      </div>
+    </li>'''
+
+
+def dc_mini_html(snap: dict, ins: dict) -> str:
+    """히어로 왼쪽 열의 「오늘의 기본 추천 코스 3단계」 요약 — 1280×720 첫 화면 안에 실브랜드·점수·격차·판정·원문 링크가 보인다."""
+    week = snap.get("week_start", "")
+    cats = {c["key"]: c for c in snap["categories"]}
+    rc_by = {c["key"]: c for c in ins["categories"]}
+    mode = CT.DEFAULT_MODE
+    slot = CT.DEFAULT_SLOT
+    comp = CT.DEFAULT_COMP
+    keys = CT.COURSE_TABLE[mode][comp][slot]
+    M = CT.MODES[mode]
+    rows = []
+    for i, k in enumerate(keys):
+        cat = cats[k]
+        rc = rc_by[k]
+        b = cat["rankings"][0]
+        move_txt, move_cls = brand_move(b, rc.get("prev_available", True))
+        rows.append(
+            f'<li class="dc-mini-li"><a class="dc-mini-link" href="#dcStep{i + 1}">'
+            f'<span class="dc-mini-no" aria-hidden="true">{["一", "二", "三"][i]}</span>'
+            f'<span class="dc-mini-body"><span class="dc-mini-l1"><span class="dc-mini-cat">{esc(cat["name_ko"])}</span> <b>{esc(b["name"])}</b> '
+            f'<span class="dc-mini-score">{f2(b["score"])}점</span> {regime_badge(rc)}</span>'
+            f'<span class="dc-mini-l2">AI 추천 {b["rank"]}위 · 1·2위 격차 {f2(rc["gap12"])}점({rc["gap12_pct"]:.1f}%) · <span class="{move_cls}">{esc(move_txt)}</span></span></span></a>'
+            f'<a class="dc-mini-src" href="{esc(b["url"])}" target="_blank" rel="noopener">원문</a></li>'
+        )
+    return (
+        f'<div class="dc-mini" id="dcMini" aria-label="오늘의 기본 추천 코스 3단계 요약">'
+        f'<p class="dc-mini-h">오늘의 기본 추천 코스 3단계 <span>서울 · {esc(M["name"])} × {esc(CT.COMPS[comp])} × {esc(CT.SLOTS[slot]["name"])} · 측정 주 {esc(week)}</span></p>'
+        f'<ol class="dc-mini-list">{"".join(rows)}</ol>'
+        f'<p class="dc-mini-foot">각 단계를 누르면 아래 카드(점수·격차·판정·원문 링크)로 이동 · 출처: GenRank.com · 측정 주 {esc(week)}</p></div>'
+    )
+
+
+def default_course_html(snap: dict, ins: dict) -> str:
+    """index.html 에 정적으로 박히는 「서울 기준 기본 추천 코스」 — JS 없이도 완성된 결과."""
+    week = snap.get("week_start", "")
+    meth = snap.get("methodology_version", "")
+    fdate = (snap.get("fetched_at") or "")[:10]
+    cats = {c["key"]: c for c in snap["categories"]}
+    rc_by = {c["key"]: c for c in ins["categories"]}
+    o = ins["overall"]
+    mode = CT.DEFAULT_MODE
+    slot = CT.DEFAULT_SLOT
+    comp = CT.DEFAULT_COMP
+    keys = CT.COURSE_TABLE[mode][comp][slot]
+    M = CT.MODES[mode]
+    steps = [dc_step_html(i, k, cats[k], rc_by[k], week, mode, slot) for i, k in enumerate(keys)]
+    steps_html = "\n".join(steps)
+
+    # 기본 3단계 브랜드 (헤드 요약 · 왜 문장)
+    tops = [cats[k]["rankings"][0] for k in keys]
+    why = (
+        f"영하·강수 대비 <b>한파 모드</b>(0°C↓ · 비·눈 포함)는 야외 산책 업종(강아지·식물 및 가드닝)을 빼고 "
+        f"<b>실내 3단계</b>만 고릅니다. GenRank.com {esc(cats[keys[0]]["name_ko"])} 1위 <b>{esc(tops[0]["name"])} {f2(tops[0]["score"])}점</b> → "
+        f"{esc(cats[keys[1]]["name_ko"])} 1위 <b>{esc(tops[1]["name"])} {f2(tops[1]["score"])}점</b> → "
+        f"{esc(cats[keys[2]]["name_ko"])} 1위 <b>{esc(tops[2]["name"])} {f2(tops[2]["score"])}점</b>. "
+        f"세 업종의 이번 주 판정은 각각 "
+        f"<b>{esc(rc_by[keys[0]]["regime"])}</b>·<b>{esc(rc_by[keys[1]]["regime"])}</b>·<b>{esc(rc_by[keys[2]]["regime"])}</b> — "
+        f"1·2위 격차 "
+        f"{f2(rc_by[keys[0]]["gap12"])}점({rc_by[keys[0]]["gap12_pct"]:.1f}%) · "
+        f"{f2(rc_by[keys[1]]["gap12"])}점({rc_by[keys[1]]["gap12_pct"]:.1f}%) · "
+        f"{f2(rc_by[keys[2]]["gap12"])}점({rc_by[keys[2]]["gap12_pct"]:.1f}%)입니다."
+    )
+
+    # 4개 날씨 모드 교차 비교표 — 같은 조건(연인·친구 · 밤)에서 날씨가 바꾸는 3단계
+    mode_order = ["freeze", "precip", "heat", "mild"]
+    flip_slot = "halfday"  # 실내 ↔ 실외가 1단계부터 뒤집히는 칸을 교차 비교표로 보여 준다
+    rows = []
+    for md in mode_order:
+        mk = CT.COURSE_TABLE[md][comp][flip_slot]
+        Mm = CT.MODES[md]
+        cells = []
+        for k in mk:
+            bb = cats[k]["rankings"][0]
+            cells.append(f'<span class="dft-cell"><a href="cat/{esc(k)}/index.html">{esc(cats[k]["name_ko"])}</a> <b>{esc(bb["name"])}</b> {f2(bb["score"])}점</span>')
+        outdoors = any(k in CT.OUTDOOR_CATS for k in mk)
+        kind = '<span class="dft-kind out">야외 포함</span>' if outdoors else '<span class="dft-kind in">실내 3단계</span>'
+        cur = ' class="is-default"' if md == mode else ""
+        rows.append(
+            f'<tr{cur}><th scope="row"><span class="wc-mode {Mm["cls"]}">{esc(Mm["name"])}</span> <span class="dft-rule">{esc(CT.MODE_RULE[md])}</span> {kind}</th>'
+            f'<td>{" → ".join(cells)}</td></tr>'
+        )
+    flip_mode_rows = "\n".join(rows)
+
+    # 실내 ↔ 실외 뒤집기: 같은 연인·친구 · 반나절에서 한파 vs 쾌적 야외
+    fz = CT.COURSE_TABLE["freeze"][comp]["halfday"]
+    ml = CT.COURSE_TABLE["mild"][comp]["halfday"]
+    def _chain(ks):
+        return " → ".join(f'{esc(cats[k]["name_ko"])}({esc(cats[k]["rankings"][0]["name"])})' for k in ks)
+    flip_note = (
+        f'<b>실내 ↔ 실외가 뒤집히는 지점</b> — 같은 ‘{esc(CT.COMPS[comp])} · 반나절’ 조건에서 '
+        f'한파 모드는 {_chain(fz)}(실내 3단계)이지만, 쾌적 야외 모드는 1단계가 '
+        f'<b>{esc(cats[ml[0]]["name_ko"])}({esc(cats[ml[0]]["rankings"][0]["name"])} {f2(cats[ml[0]]["rankings"][0]["score"])}점)</b>로 바뀝니다. '
+        f'동행×일정 9개 조합 모두에서 한파(실내)와 쾌적 야외(야외) 코스가 달라지고, 9개 중 7개는 1단계가 야외 업종으로 뒤집힙니다. '
+        f'한파 모드에는 야외 업종이 한 번도 쓰이지 않습니다.'
+    )
+
+    used_cats = sorted(CT.all_used_cats())
+    filter_chain = (
+        f'<b>{o["category_count"]}개 업종 · {o["card_count"]}개 브랜드 카드(고유 브랜드 {o["brand_count"]}곳)</b> 스냅샷'
+        f' → 코스 규칙표가 쓰는 <b>{len(used_cats)}개 업종</b>(장소·활동·먹거리·홈엔터) '
+        f'→ 오늘의 조건(<b>{esc(M["name"])} × {esc(CT.SLOTS[slot]["name"])} × {esc(CT.COMPS[comp])}</b>) = <b>3개 업종</b> '
+        f'→ 각 업종 AI 추천 <b>1위 3개 브랜드</b>만 사용. 순위·점수는 지어내지 않고 GenRank.com API v2 실응답 그대로입니다.'
+    )
+    method = (
+        '<b>GenRank 판도 지수</b> = ① 1·2위 격차율 (1위−2위)÷1위×100 → 격차율 20%↑ 또는 상위 3개 점유율 50%↑ <b>독주</b>, '
+        '격차율 5%↓이면서 점유율 40%↓ <b>혼전</b>, 그 밖 <b>경합</b> ② 상위 3개 점유율 = 상위 3개 점수 합÷상위 15개 점수 합×100 '
+        f'③ 주간 변동 = 지난주 순위 → 이번 주 순위. 전체 20개 업종 평균 격차율 {o["avg_gap_pct"]:.1f}%, '
+        f'독주 {o["regime_counts"]["독주"]} · 경합 {o["regime_counts"]["경합"]} · 혼전 {o["regime_counts"]["혼전"]} 업종.'
+    )
+
+    return f'''<div class="default-course" id="defaultCourse" data-source="static" data-mode="{mode}" data-slot="{slot}" data-comp="{comp}" data-week="{esc(week)}">
+    <div class="dc-head">
+      <p class="dc-kicker">GENRANK AI 추천 판도 지수 × 실시간 날씨 · 정적 HTML 기본 코스</p>
+      <h2 id="defaultCourseTitle" class="dc-title">서울 기본 추천 코스 <span class="dc-title-sub">한파가 뒤집은 실내 3단계</span></h2>
+      <div class="dc-badges">
+        <span class="wc-mode {M["cls"]}" id="dcModeBadge">{esc(CT.DEFAULT_BADGE)}</span>
+        <span class="dc-live" id="dcLiveState" role="status" aria-live="polite"><span class="dc-live-dot" aria-hidden="true"></span>실시간 Open-Meteo 연동 중 — 연결되면 이 기본 코스가 오늘 실제 날씨 모드로 자동 갱신됩니다</span>
+        <a class="btn btn-sm dc-refresh" id="dcLiveBtn" href="#planner">실시간 날씨로 갱신</a>
+      </div>
+      <p class="dc-why" id="dcWhy"><strong>왜 이 3단계인가</strong> — {why}</p>
+    </div>
+    <ol class="course-steps dc-steps" id="dcSteps">
+{steps_html}
+    </ol>
+    <div class="dc-cross" id="dcCross">
+      <h3 class="dc-cross-h">날씨가 실내·실외를 뒤집는다 — GenRank 판도 지수 × 날씨 교차 인사이트</h3>
+      <p class="dc-filter" id="dcFilter">{filter_chain}</p>
+      <div class="table-scroll">
+      <table class="dc-flip-table">
+        <caption>같은 조건({esc(CT.COMPS[comp])} · 반나절)에서 날씨 모드 4종이 고르는 3단계 — 한파(실내)와 쾌적 야외(야외)에서 1단계가 뒤집힙니다</caption>
+        <thead><tr><th scope="col">날씨 모드 · 규칙</th><th scope="col">GenRank 1위 브랜드로 짠 3단계</th></tr></thead>
+        <tbody>
+{flip_mode_rows}
+        </tbody>
+      </table>
+      </div>
+      <p class="dc-flip-note" id="dcFlipNote">{flip_note}</p>
+      <p class="dc-method" id="dcMethod">{method}</p>
+    </div>
+    <p class="dc-src" id="dcSrc">출처: GenRank.com · 측정 주 {esc(week)} (방법론 v{esc(str(meth))}) · 데이터 기준일 {esc(fdate)} · 업종 {o["category_count"]}개 · 브랜드 카드 {o["card_count"]}장. 실시간 날씨: Open-Meteo. 이 기본 코스는 서버 빌드 시점에 실제 스냅샷 수치로 미리 계산해 HTML에 넣은 것이며, JavaScript가 켜지면 선택한 지역·날짜·일정·동행의 실시간 날씨로 다시 계산합니다.</p>
+  </div>'''
+
+
+def static_chips_html() -> dict:
+    """JS 없이도 첫 화면이 완성되어 보이도록 정적으로 박는 조건 칩(서울·오늘·밤·연인·친구 선택 상태)."""
+    cities = ["서울", "남양주·구리", "인천", "대전", "대구", "광주", "부산", "제주"]
+    cids = ["seoul", "namyangju", "incheon", "daejeon", "daegu", "gwangju", "busan", "jeju"]
+    city = "".join(
+        f'<button type="button" class="chip{" is-on" if i == 0 else ""}" data-city="{cid}" aria-pressed="{"true" if i == 0 else "false"}"><span class="chip-k">{esc(nm)}</span></button>'
+        for i, (cid, nm) in enumerate(zip(cids, cities))
+    ) + '<button type="button" class="chip" data-city="geo" aria-pressed="false"><span class="chip-k">현재 위치</span></button>'
+    date = "".join(
+        f'<button type="button" class="chip{" is-on" if d == "today" else ""}" data-date="{d}" aria-pressed="{"true" if d == "today" else "false"}"><span class="chip-k">{esc(nm)}</span></button>'
+        for d, nm in (("today", "오늘"), ("tomorrow", "내일"), ("weekend", "주말"))
+    )
+    slot = "".join(
+        f'<button type="button" class="chip{" is-on" if s == "evening" else ""}" data-slot="{s}" aria-pressed="{"true" if s == "evening" else "false"}"><span class="chip-k">{esc(CT.SLOTS[s]["name"])}</span><span class="chip-s">{esc(CT.SLOTS[s]["sub"])}</span></button>'
+        for s in ("evening", "halfday", "fullday")
+    )
+    comp = "".join(
+        f'<button type="button" class="chip{" is-on" if k == "duo" else ""}" data-comp="{k}" aria-pressed="{"true" if k == "duo" else "false"}"><span class="chip-k">{esc(nm)}</span></button>'
+        for k, nm in (("solo", "혼자"), ("duo", "연인·친구"), ("family", "가족·반려동물"))
+    )
+    return {"city": city, "date": date, "slot": slot, "comp": comp}
+
+
+# ----------------------------------------------------------------------------
 # 루트 index.html
 # ----------------------------------------------------------------------------
 def build_root(snap: dict, ins: dict) -> str:
@@ -225,15 +469,16 @@ def build_root(snap: dict, ins: dict) -> str:
     snapshot_json = snapshot_json.replace("</", "<\\/")
 
     desc = (
-        f"오늘 날씨(Open-Meteo 실시간) × GenRank.com AI 추천 랭킹으로 30초 만에 3단계 코스를 짜 주는 플래너. "
-        f"기온·강수확률로 비·눈/한파/무더위/쾌적 야외 모드를 판정해 측정 주 {week} 실제 20개 업종의 1~3위 브랜드로 "
-        f"코스를 만들고, .ics 캘린더 저장·네이버지도/카카오맵 링크·1080×1080 공유 카드 PNG까지 바로 내려받습니다. 출처: GenRank.com."
+        f"날씨가 뒤집는 AI 추천 판도 — GenRank.com AI 추천 판도 지수(독주·경합·혼전, 1·2위 격차, 주간 변동)와 Open-Meteo 실시간 날씨를 교차해 "
+        f"실내·실외 3단계 코스를 30초 만에 정하는 의사결정 엔진. JavaScript 없이도 첫 HTML에 서울 기준 기본 추천 코스 3단계"
+        f"(측정 주 {week} 실제 20개 업종 300개 브랜드 스냅샷의 1위 브랜드·점수·격차·원문 링크)가 완성되어 보이고, "
+        f"실시간 연동 시 .ics 캘린더 저장·네이버지도/카카오맵 링크·1080×1080 공유 카드 PNG·코스 문구 복사까지 바로 내려받습니다. 출처: GenRank.com."
     )
     ld = {
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "온닮이 랭크 대전",
-        "alternateName": "Ondarmi Rank Battle — 오늘 날씨 × AI 추천 코스 플래너",
+        "alternateName": "Ondarmi Rank Battle — 날씨가 뒤집는 AI 추천 판도 (GenRank 판도 지수 × 실시간 날씨)",
         "url": SITE_URL + "/",
         "description": desc,
         "inLanguage": "ko",
@@ -248,8 +493,9 @@ def build_root(snap: dict, ins: dict) -> str:
     }
     extra = f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False)}</script>'
 
+    chips = static_chips_html()
     page = head(
-        f"온닮이 랭크 대전 {VERSION} — 오늘 날씨 × AI 추천 코스 플래너 (GenRank.com × Open-Meteo)",
+        f"온닮이 랭크 대전 {VERSION} — 날씨가 뒤집는 AI 추천 판도 · 오늘 날씨 × AI 추천 코스 플래너 (GenRank.com × Open-Meteo)",
         desc,
         SITE_URL + "/",
         extra,
@@ -260,6 +506,7 @@ def build_root(snap: dict, ins: dict) -> str:
 {topbar("", week)}
 <nav class="subnav" aria-label="화면 이동">
   <a href="#planner" data-goto="planner" class="is-on">오늘 코스 플래너</a>
+  <a href="#defaultCourse" data-goto="defaultCourse">기본 추천 코스</a>
   <a href="#weekly" data-goto="weekly">이번 주 판도</a>
   <a href="#movers" data-goto="movers">이변 TOP</a>
   <a href="#landscape" data-goto="landscape">판도 지도</a>
@@ -268,62 +515,65 @@ def build_root(snap: dict, ins: dict) -> str:
 </nav>
 
 <main id="main">
-  <!-- ① v3.1 첫 화면: 오늘 날씨 × AI 추천 코스 플래너 (히어로·1순위 플로우) -->
+  <!-- ① v3.2 첫 화면: 날씨가 뒤집는 AI 추천 판도 — GenRank 판도 지수 × 실시간 날씨 의사결정 엔진 -->
   <section id="screen-title" class="screen planner-screen" aria-labelledby="gameTitle">
     <div class="planner-hero" id="planner">
       <div class="planner-copy">
-        <p class="kicker">Open-Meteo 실시간 날씨 × GenRank.com AI 추천 랭킹 · 측정 주 {esc(week)}</p>
-        <h1 id="gameTitle"><span class="t-main">오늘 날씨</span> <span class="t-x" aria-hidden="true">×</span> <span class="t-sub">AI 추천 코스</span></h1>
-        <p class="planner-tagline">온닮이 랭크 대전 {VERSION} · 실시간 날씨 연동 플래너</p>
-        <p class="target-line">비 오거나 영하로 떨어진 금요일 밤, 내일 주말에 <b>연인·친구와 어디 가서 뭘 먹고 볼지</b> 30초 만에 정하고 <b>단톡방에 공유</b>하려는 2030을 위한 플래너입니다.</p>
+        <p class="kicker">GENRANK AI 추천 판도 지수 × OPEN-METEO 실시간 날씨 · 측정 주 {esc(week)}</p>
+        <h1 id="gameTitle"><span class="t-main">날씨가 뒤집는</span> <span class="t-sub">AI 추천 판도</span></h1>
+        <p class="planner-tagline">온닮이 랭크 대전 {VERSION} · 판도 지수 × 날씨 <span class="tag-more">의사결정 </span>엔진</p>
+        <p class="target-line">비·눈 오거나 영하인 주말, <b>연인·친구와 뭘 먹고 볼지</b> — GenRank <b>판도 지수</b> × 날씨로 <b>실내·외를 뒤집어</b> 30초에 정하고 <b>단톡방에 공유</b>하는 2030의 의사결정 엔진.</p>
         <ol class="planner-steps" aria-label="30초 코스 흐름">
-          <li>지역·날짜·동행 고르기</li>
-          <li>오늘 날씨에 맞는 3단계 코스 받기</li>
-          <li>.ics 캘린더 · 지도 링크 · 공유 카드 PNG</li>
+          <li>지역·날짜·일정·동행 고르기</li>
+          <li>날씨 모드 × GenRank 판도 지수로 3단계 코스 받기</li>
+          <li>.ics 캘린더 · 지도 링크 · 공유 카드 PNG · 코스 문구 복사</li>
         </ol>
+        {dc_mini_html(snap, ins)}
       </div>
       <div class="planner-panel" aria-label="오늘의 코스 조건">
-        <div class="weather-card" id="weatherCard" data-state="loading">
+        <div class="weather-card" id="weatherCard" data-state="static">
           <div class="wc-top">
             <span class="wc-kicker">오늘 날씨 · Open-Meteo</span>
-            <span class="wc-mode" id="wcMode">날씨 불러오는 중…</span>
+            <span class="wc-mode m-freeze" id="wcMode">한파 · 영하 실내 코스</span>
           </div>
           <div class="wc-main">
-            <span class="wc-temp" id="wcTemp">–°</span>
+            <span class="wc-temp" id="wcTemp">영하</span>
             <span class="wc-info">
-              <span class="wc-line1"><b class="wc-city" id="wcCity">서울</b> · <span id="wcCond">오늘 날씨를 불러오고 있어요…</span></span>
-              <span class="wc-range" id="wcRange"></span>
+              <span class="wc-line1"><b class="wc-city" id="wcCity">서울</b> · <span id="wcCond">기본 시나리오 · 영하/강수 대비 실내 추천 코스</span></span>
+              <span class="wc-range" id="wcRange">실시간 Open-Meteo 연동 중 — 연결되면 오늘 실제 기온·강수확률로 자동 갱신</span>
             </span>
           </div>
-          <p class="wc-why" id="wcWhy">날씨를 불러오는 대로 오늘 날씨에 맞는 3단계 코스를 만들어 드려요.</p>
+          <p class="wc-why" id="wcWhy">한파(0°C↓)·비·눈에는 <b>실내 3단계</b> — 카페 및 베이커리 → 외식 프랜차이즈 → K-드라마. 바로 아래 ‘서울 기본 추천 코스’에 GenRank.com 실제 수치로 미리 계산해 두었습니다.</p>
           <p class="wc-note" id="wcNote" hidden></p>
           <div class="wc-state" id="weatherState" role="status" aria-live="polite"></div>
         </div>
         <div class="p-row p-region">
           <span class="p-label" id="lblCity">지역</span>
-          <div class="chips chips-scroll" id="cityChips" role="group" aria-labelledby="lblCity"></div>
+          <div class="chips chips-scroll" id="cityChips" role="group" aria-labelledby="lblCity">{chips["city"]}</div>
         </div>
         <div class="p-row">
           <span class="p-label" id="lblDate">날짜</span>
-          <div class="chips" id="dateChips" role="group" aria-labelledby="lblDate"></div>
+          <div class="chips" id="dateChips" role="group" aria-labelledby="lblDate">{chips["date"]}</div>
         </div>
         <div class="p-row">
           <span class="p-label" id="lblSlot">일정</span>
-          <div class="chips" id="slotChips" role="group" aria-labelledby="lblSlot"></div>
+          <div class="chips" id="slotChips" role="group" aria-labelledby="lblSlot">{chips["slot"]}</div>
         </div>
         <div class="p-row">
           <span class="p-label" id="lblComp">동행</span>
-          <div class="chips" id="compChips" role="group" aria-labelledby="lblComp"></div>
+          <div class="chips" id="compChips" role="group" aria-labelledby="lblComp">{chips["comp"]}</div>
         </div>
         <div class="p-cta">
           <button class="btn btn-primary btn-course" id="btnMakeCourse" type="button" disabled>30초 코스 만들기</button>
-          <span class="p-cta-note" id="ctaNote">날씨를 불러오는 중이에요… 잠시만요.</span>
+          <span class="p-cta-note" id="ctaNote">정적 기본 코스는 바로 아래에 있습니다 · 실시간 날씨를 불러오면 버튼이 활성화됩니다</span>
         </div>
+        <noscript><p class="noscript-note">JavaScript가 꺼져 있어도 아래 <b>서울 기본 추천 코스 3단계</b>는 GenRank.com 실제 수치·원문 링크 그대로 보입니다. 지역·날짜 선택과 실시간 날씨 연동은 JavaScript를 켜면 동작합니다.</p></noscript>
       </div>
     </div>
+{default_course_html(snap, ins)}
   </section>
 
-  <!-- ①-b v3.1 오늘의 AI 추천 코스 결과 -->
+  <!-- ①-b v3.2 오늘의 AI 추천 코스 결과 (JS) -->
   <section id="screen-course" class="screen course-screen" hidden aria-label="오늘의 AI 추천 코스"></section>
 
   <!-- ② 5라운드 대장전 -->
@@ -374,9 +624,9 @@ def build_root(snap: dict, ins: dict) -> str:
             <span class="qa-txt"><span class="qa-name">5라운드 판도 대결</span><span class="qa-desc">실제 점수 카드로 판도를 익히고, 결과에서 바로 북마크·브리핑</span></span>
           </button>
         </div>
-        <div class="load-state" id="loadState" role="status" aria-live="polite">
+        <div class="load-state" id="loadState" role="status" aria-live="polite" hidden>
           <span class="spinner" aria-hidden="true"></span>
-          <span id="loadMsg">잠시만요, 측정 데이터를 불러오고 있어요…</span>
+          <span id="loadMsg"></span>
           <button class="btn btn-sm" id="btnRetryLoad" type="button" hidden>다시 시도</button>
         </div>
         <div class="my-bar" aria-label="내 점검 현황">

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""온닮이 랭크 대전 v3.1 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844)
+"""온닮이 랭크 대전 v3.2 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844 · JS 꺼짐 정적)
 
 실행: python3 tests/verify_playwright_v3.py
 결과: verify/report_v3.json · verify/v3_*.png
 
-검증 범위 (v3.1 「오늘 날씨 × AI 추천 코스」 — v3.0 플래너 + v3.1 UI·문구 4종 보완)
-  - v3.1: 히어로 h1 = "오늘 날씨 × AI 추천 코스" · 부제 "온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너"
+검증 범위 (v3.2 「날씨가 뒤집는 AI 추천 판도」 — GenRank 판도 지수 × 실시간 날씨)
+  - v3.2 JS 꺼짐(java_script_enabled=False): index.html 첫 HTML에 서울 기준 기본 추천 코스 3단계
+    (실브랜드·점수·순위·1·2위 격차·판정·주간 변동·원문 링크·선정 근거·기본 시나리오 배지)가 빈 로딩 문구 없이 완성되어 보임
+  - v3.2 실시간: Open-Meteo 성공 시 #defaultCourse가 실시간 날씨 모드·선택 조건으로 갱신, 실패/타임아웃 시 정적 기본 코스 유지
+  - v3.2 히어로 h1 = "날씨가 뒤집는 AI 추천 판도" · 부제 "온닮이 랭크 대전 v3.2 · 판도 지수 × 날씨 의사결정 엔진"
+  - v3.1(유지): 주홍 밑줄이 글자 아래(관통 없음), 모바일 9칩 wrap, (일 최대) 표기, 코스 문구 복사
     · 주홍 밑줄이 글자 중간을 관통하지 않고 글자 아래(패딩 바닥, 3~4px)에만 있음(::after 취소선 제거)
     · 모바일 390에서 지역 9칩 전부 viewport 안에서 2~3줄 wrap · 가로 잘림 0 · 터치 44px↑ · scrollWidth 390
     · 강수확률 표기 "강수확률 XX% (일 최대)" (날씨 카드·근거 문장·코스 요약)
@@ -43,6 +47,8 @@ os.environ.setdefault(
 )
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+import course_table as CT  # noqa: E402
 VERIFY = os.path.join(ROOT, "verify")
 os.makedirs(VERIFY, exist_ok=True)
 PORT = 8794
@@ -229,16 +235,16 @@ def run_desktop(browser):
     t = page.inner_text("#screen-title")
     h1_txt = " ".join(page.inner_text("#gameTitle").split())
     tag_txt = page.inner_text(".planner-tagline").strip()
-    check("v3.1 desktop: 히어로 h1 = '오늘 날씨 × AI 추천 코스'", h1_txt == "오늘 날씨 × AI 추천 코스", h1_txt)
-    check("v3.1 desktop: 부제 = '온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너'", "온닮이 랭크 대전 v3.1" in tag_txt and "실시간 날씨 연동 플래너" in tag_txt, tag_txt)
-    check("v3.1 desktop: 히어로 제목에서 '온닮이 랭크 대전' 제거", "온닮이" not in h1_txt and "랭크 대전" not in h1_txt and "v3.1" in t, (h1_txt, t[:120]))
+    check("v3.2 desktop: 히어로 h1 = '날씨가 뒤집는 AI 추천 판도'", h1_txt == "날씨가 뒤집는 AI 추천 판도", h1_txt)
+    check("v3.2 desktop: 부제 = '온닮이 랭크 대전 v3.2 · 판도 지수 × 날씨 의사결정 엔진'", "온닮이 랭크 대전 v3.2" in tag_txt and "판도 지수 × 날씨" in tag_txt and "의사결정 엔진" in tag_txt, tag_txt)
+    check("v3.2 desktop: 히어로 제목에서 '온닮이 랭크 대전' 제거 · v3.2 표기", "온닮이" not in h1_txt and "랭크 대전" not in h1_txt and "v3.2" in t, (h1_txt, t[:120]))
     ul = hero_underline(page)
     check(
-        "v3.1 desktop: 주홍 밑줄이 글자 아래(내용 상자 바닥보다 아래, 3~4px) — 관통 없음",
+        "v3.2 desktop: 주홍 밑줄이 글자 아래(내용 상자 바닥보다 아래, 3~4px) — 관통 없음",
         ul and ul["hasAfter"] is False and 3 <= ul["barH"] <= 4 and ul["barTop"] >= ul["contentBottom"] + 1,
         ul,
     )
-    check("desktop: 타깃 한 줄(금요일 밤·연인·친구·단톡방·2030)", "금요일 밤" in t and "연인·친구" in t and "단톡방" in t and "2030" in t)
+    check("v3.2 desktop: 타깃 한 줄(비·눈/영하 주말·연인·친구·단톡방·2030·판도 지수·실내·외를 뒤집어)", all(k in t for k in ("비·눈", "영하", "연인·친구", "단톡방", "2030", "판도 지수", "실내·외를 뒤집어")))
     check("desktop: 첫 화면에 출처 표기", "출처: GenRank.com" in page.inner_text(".topbar") and WEEK in page.inner_text(".topbar"))
     check("desktop: 지역 칩 9개(도시 8 + 현재 위치)", page.locator("#cityChips .chip").count() == 9, page.locator("#cityChips .chip").count())
     check("desktop: 날짜 칩 3개(오늘·내일·주말)", page.locator("#dateChips .chip").count() == 3)
@@ -258,6 +264,7 @@ def run_desktop(browser):
     check("desktop: 가로 스크롤 0", ov["sw"] <= ov["iw"] + 1, ov)
     page.screenshot(path=os.path.join(VERIFY, "v3_home_1280.png"))
     page.screenshot(path=os.path.join(VERIFY, "v31_home_1280.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v32_home_1280.png"))
 
     # ---- 2. Open-Meteo 실시간 호출 + 독립 재계산 대조
     om_calls = [u for u in bucket["req"] if "api.open-meteo.com" in u]
@@ -294,6 +301,33 @@ def run_desktop(browser):
     )
     check("desktop: Open-Meteo 실패 시 대체 UI 없음(성공 상태)", page.locator("#manualTemp").count() == 0)
 
+    # ---- v3.2 정적 기본 코스(#defaultCourse) — 실시간 날씨 모드로 갱신
+    tbl_dc = page.evaluate("() => window.OndarmiPlanner.COURSE_TABLE")
+    dc_src = page.get_attribute("#defaultCourse", "data-source")
+    dc_cats = page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => e.dataset.cat)")
+    dc_exp_cell = tbl_dc[exp["mode"]][st["comp"]][st["slot"]]
+    check("v3.2 desktop: #defaultCourse 가 실시간 Open-Meteo 모드로 갱신(data-source=live)", dc_src == "live", dc_src)
+    check("v3.2 desktop: 갱신된 3단계 = COURSE_TABLE[실시간 날씨 모드 × 선택 동행 × 선택 일정]과 일치", dc_cats == dc_exp_cell, (dc_cats, dc_exp_cell, exp["mode"], st["comp"], st["slot"]))
+    dc_state = page.inner_text("#dcLiveState")
+    check("v3.2 desktop: 기본 코스 상태줄 = '실시간 Open-Meteo 연동 완료' + 도시·실측 기온", "실시간 Open-Meteo 연동 완료" in dc_state and "서울" in dc_state and f"{exp['temp']}°C" in dc_state, dc_state)
+    dc_badge = page.inner_text("#dcModeBadge")
+    check("v3.2 desktop: 기본 코스 배지 = '서울 실시간 · 한파/…' 실시간 모드 배지", "서울 실시간" in dc_badge and mode_name in dc_badge, dc_badge)
+    dc_brands = page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => ({id: e.dataset.brandId, rank: Number(e.dataset.brandRank), name: e.querySelector('.cstep-brand').textContent.trim(), score: e.querySelector('.cstep-score').textContent.trim()}))")
+    dc_real = all(dc_brands[i]["id"] == CAT[k]["rankings"][0]["id"] and dc_brands[i]["rank"] == 1 and dc_brands[i]["name"] == CAT[k]["rankings"][0]["name"] and dc_brands[i]["score"] == num2(CAT[k]["rankings"][0]["score"]) + "점" for i, k in enumerate(dc_exp_cell))
+    check("v3.2 desktop: 갱신된 3단계 브랜드 = 스냅샷 각 업종 1위 실브랜드(이름·순위·점수 일치)", dc_real, dc_brands)
+    dc_txt = page.inner_text("#defaultCourse")
+    dc_ev_ok = all(x in dc_txt for x in ("1·2위 격차", "이번 주 판정", "지난주 대비", "상위 3개 점유율", "출처: GenRank.com · 측정 주 " + WEEK, "브랜드 원문 · GenRank.com", "업종 원문 · GenRank.com"))
+    check("v3.2 desktop: 기본 코스 카드마다 격차·판정·점유율·주간 변동·원문 링크·측정 주 표기", dc_ev_ok, dc_txt[:200])
+    check("v3.2 desktop: 기본 코스 3단계 모두 GenRank.com 원문 링크(브랜드 3 + 업종 3+)", page.locator("#dcSteps a[href^='https://www.genrank.com/ko-kr/e/']").count() == 3 and page.locator("#dcSteps a[href^='https://www.genrank.com/ko-kr/c/']").count() >= 3)
+    check("v3.2 desktop: 기본 코스 '왜 이 3단계인가'에 실측 기온·강수확률(일 최대) 근거", f"{exp['temp']}°C" in page.inner_text("#dcWhy") and f"강수확률 {exp['pop']}% (일 최대)" in page.inner_text("#dcWhy").replace("\u00a0", " "))
+    cross_txt = page.inner_text("#dcCross")
+    check("v3.2 desktop: 교차 인사이트 박스(날씨가 실내·실외를 뒤집는다·20개 업종 300개·필터 체인·판도 지수 정의)", all(k in cross_txt for k in ("날씨가 실내·실외를 뒤집는다", "20개 업종", "300개 브랜드 카드", "12개 업종", "판도 지수", "1·2위 격차율")) and page.locator("#dcCross .dc-flip-table tbody tr").count() == 4)
+    check("v3.2 desktop: 교차 비교표에 실내 3단계·야외 포함 행과 쾌적 야외 1단계 식물 및 가드닝", "실내 3단계" in cross_txt and "야외 포함" in cross_txt and "식물 및 가드닝" in cross_txt)
+    mini_txt = page.inner_text("#dcMini")
+    check("v3.2 desktop: 첫 화면 기본 코스 요약(#dcMini)도 실시간 모드·선택 조건으로 갱신", "오늘의 추천 코스 3단계" in mini_txt and "서울" in mini_txt and mode_name in mini_txt and all(CAT[k]["rankings"][0]["name"] in mini_txt for k in dc_exp_cell), mini_txt[:200])
+    mb = box(page, "#dcMini")
+    check("v3.2 desktop: #dcMini(실브랜드 3·점수·격차·판정·원문 링크)가 1280×720 첫 뷰포트 안 — 스크롤 0에서 바로 읽힘", mb and mb["top"] >= 0 and mb["bottom"] <= 720 and page.evaluate("() => window.scrollY") == 0, mb)
+
     # 날짜 칩 라벨이 실제 예보 날짜(오늘/내일/주말)
     date_txt = page.inner_text("#dateChips")
     y, m, d = [int(x) for x in exp["dateStr"].split("-")]
@@ -307,6 +341,7 @@ def run_desktop(browser):
     check("desktop: 부산 선택 → 위도 35.1796·경도 129.0756로 재호출", "latitude=35.1796" in om_b and "longitude=129.0756" in om_b, om_b)
     check("desktop: 날씨 카드 도시명 부산", "부산" in page.inner_text("#wcCity"))
     check("desktop: 지역 칩 선택 상태(부산)", page.get_attribute('[data-city="busan"]', "aria-pressed") == "true")
+    check("v3.2 desktop: 도시를 부산으로 바꾸면 기본 코스도 부산 실시간으로 갱신", "부산" in page.inner_text("#dcLiveState") and "부산" in page.inner_text("#defaultCourseTitle") and page.get_attribute("#defaultCourse", "data-source") == "live", page.inner_text("#dcLiveState"))
 
     # 날짜 내일 · 일정 반나절 · 동행 가족
     page.click('[data-date="tomorrow"]')
@@ -558,7 +593,7 @@ def run_desktop(browser):
     else:
         ok_desc = ok_desc and "쾌적 야외" in ics_u
     check("desktop: .ics DESCRIPTION에 3단계 브랜드·GenRank 업종 URL·날씨 근거", ok_desc, ics_u[:900])
-    check("desktop: .ics 출처·측정 주·v3.1·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.1" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
+    check("desktop: .ics 출처·측정 주·v3.2·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.2" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
     check("desktop: .ics 미리보기 pre = 다운로드한 내용", page.eval_on_selector("#icsPre", "e => e.textContent") == ics_text)
     check("desktop: .ics 줄바꿈 CRLF · 75옥텟 폴딩", ics_text.count("\r\n") >= 15)
 
@@ -676,13 +711,13 @@ def run_mobile(browser):
     h1m = " ".join(page.inner_text("#gameTitle").split())
     tagm = page.inner_text(".planner-tagline").strip()
     check(
-        "v3.1 mobile: 히어로 h1 = '오늘 날씨 × AI 추천 코스' · 부제 '온닮이 랭크 대전 v3.1 · 실시간 날씨 연동 플래너'",
-        h1m == "오늘 날씨 × AI 추천 코스" and "온닮이 랭크 대전 v3.1" in tagm and "실시간 날씨 연동 플래너" in tagm,
+        "v3.2 mobile: 히어로 h1 = '날씨가 뒤집는 AI 추천 판도' · 부제 '온닮이 랭크 대전 v3.2 · 판도 지수 × 날씨 … 엔진'",
+        h1m == "날씨가 뒤집는 AI 추천 판도" and "온닮이 랭크 대전 v3.2" in tagm and "판도 지수 × 날씨" in tagm and "엔진" in tagm,
         (h1m, tagm),
     )
     ulm = hero_underline(page)
     check(
-        "v3.1 mobile: 주홍 밑줄이 글자 아래(관통 없음, 3~4px)",
+        "v3.2 mobile: 주홍 밑줄이 글자 아래(관통 없음, 3~4px)",
         ulm and ulm["hasAfter"] is False and 3 <= ulm["barH"] <= 4 and ulm["barTop"] >= ulm["contentBottom"] + 1,
         ulm,
     )
@@ -690,6 +725,12 @@ def run_mobile(browser):
     check("v3.1 mobile: 날씨 카드 '강수확률 XX% (일 최대)' 표기", f"강수확률 {exp0['pop']}% (일 최대)" in wcm, wcm[:200])
     page.screenshot(path=os.path.join(VERIFY, "v3_home_mobile_390.png"))
     page.screenshot(path=os.path.join(VERIFY, "v31_home_mobile_390.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v32_home_mobile_390.png"))
+    dc_m = page.locator("#defaultCourse")
+    check("v3.2 mobile: 정적 기본 코스 영역 표시 · 3단계 갱신 · 가로 넘침 0", dc_m.is_visible() and page.locator("#dcSteps .cstep").count() == 3 and page.evaluate("() => document.documentElement.scrollWidth") == 390)
+    page.locator("#defaultCourse").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(VERIFY, "v32_default_course_mobile_390.png"))
 
     # 모바일: 조건 바꿔 코스 만들기
     page.tap('[data-date="tomorrow"]')
@@ -747,6 +788,12 @@ def run_weather_fail_and_matrix(browser):
 
     wt = page.inner_text("#weatherCard")
     check("fail: Open-Meteo 실패 → '날씨를 불러오지 못했어요' 안내", "날씨를 불러오지 못했어요" in wt, wt[:200])
+    dc_fail_cats = page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => e.dataset.cat)")
+    dc_fail_txt = page.inner_text("#defaultCourse")
+    check("v3.2 fail: Open-Meteo 실패해도 정적 기본 코스 3단계(서울·한파·연인·친구·밤) 그대로 유지", dc_fail_cats == CT.COURSE_TABLE["freeze"]["duo"]["evening"] and all(b in dc_fail_txt for b in ("컴포즈커피", "맘스터치", "갯마을 차차차")) and page.get_attribute("#defaultCourse", "data-source") == "static", dc_fail_cats)
+    check("v3.2 fail: 기본 코스 상태줄 = '실시간 날씨를 불러오지 못해 … 기본 시나리오를 그대로'", "불러오지 못해" in page.inner_text("#dcLiveState") and "기본 시나리오" in page.inner_text("#dcLiveState"), page.inner_text("#dcLiveState"))
+    check("v3.2 fail: 기본 코스 배지 = '서울 기준 기본 시나리오 · 영하/강수 대비 실내 추천 코스'", page.inner_text("#dcModeBadge").strip() == "서울 기준 기본 시나리오 · 영하/강수 대비 실내 추천 코스", page.inner_text("#dcModeBadge"))
+    check("v3.2 fail: 첫 화면 요약(#dcMini)도 정적 기본 코스(컴포즈커피·맘스터치·갯마을 차차차) 유지", all(b in page.inner_text("#dcMini") for b in ("컴포즈커피", "맘스터치", "갯마을 차차차")))
     check("fail: 기온 직접 선택 슬라이더 + 비·눈 체크박스 표시", page.locator("#manualTemp").count() == 1 and page.locator("#manualWet").count() == 1 and "기온 직접 선택" in wt)
     check("fail: [날씨 다시 시도] 버튼 표시", page.locator("[data-act='weather-retry']").count() == 1)
     check("fail: 기온을 고르기 전엔 코스 만들기 비활성 + 안내", page.eval_on_selector("#btnMakeCourse", "e => e.disabled") and "기온을 직접 고르면" in page.inner_text("#ctaNote"))
@@ -857,7 +904,9 @@ def run_weather_500(browser):
     page.wait_for_function("() => window.OndarmiPlanner && window.OndarmiPlanner.getState().weatherStatus === 'error'", timeout=10000)
     el = time.time() - t0
     check("500: HTTP 500 → 즉시 실패 fallback(10초 이내)", el < 10, round(el, 1))
+    check("v3.2 500: HTTP 500에도 정적 기본 코스 3단계 그대로(컴포즈커피·맘스터치·갯마을 차차차)", page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => e.dataset.cat)") == CT.COURSE_TABLE["freeze"]["duo"]["evening"] and all(b in page.inner_text("#defaultCourse") for b in ("컴포즈커피", "맘스터치", "갯마을 차차차")))
     check("500: HTTP 500도 같은 fallback UI(기온 직접 선택 + 다시 시도)", page.locator("#manualTemp").count() == 1 and page.locator("[data-act='weather-retry']").count() == 1 and "날씨를 불러오지 못했어요" in page.inner_text("#weatherCard"))
+    check("v3.2 500: 첫 화면 요약(#dcMini)도 정적 기본 코스 유지", all(b in page.inner_text("#dcMini") for b in ("컴포즈커피", "맘스터치", "갯마을 차차차")))
     check("500: pageerror 0", len(bucket["pageerror"]) == 0, bucket["pageerror"][:3])
     ctx.close()
     return bucket
@@ -918,6 +967,8 @@ def run_weather_timeout(browser):
     wt = page.inner_text("#weatherCard")
     check("timeout: 8초 안팎에 타임아웃 상태", 7.0 <= el <= 11.8, round(el, 1))
     check("timeout: '날씨 응답이 8초를 넘어 요청을 멈췄어요' 안내", "8초를 넘어 요청을 멈췄어요" in wt, wt[:200])
+    check("v3.2 timeout: 8초 타임아웃에도 정적 기본 코스 3단계 그대로", page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => e.dataset.cat)") == CT.COURSE_TABLE["freeze"]["duo"]["evening"] and page.get_attribute("#defaultCourse", "data-source") == "static")
+    check("v3.2 timeout: 첫 화면 요약(#dcMini)도 정적 기본 코스 유지", all(b in page.inner_text("#dcMini") for b in ("컴포즈커피", "맘스터치", "갯마을 차차차")))
     check("timeout: [날씨 다시 시도] 버튼 + 기온 직접 선택 fallback", page.locator("[data-act='weather-retry']").count() == 1 and page.locator("#manualTemp").count() == 1)
     page.screenshot(path=os.path.join(VERIFY, "v3_weather_timeout_1280.png"))
     page.unroute(OM_RE)
@@ -977,6 +1028,78 @@ def run_geo(browser):
     return bucket
 
 
+
+# ---------------------------------------------------------------------------
+# 7-b. v3.2 JS 꺼짐(java_script_enabled=False) — 첫 HTML 정적 기본 코스 검증
+# ---------------------------------------------------------------------------
+def run_static_nojs(browser):
+    bucket = new_bucket()
+    ctx = browser.new_context(viewport={"width": 1280, "height": 720}, locale="ko-KR", java_script_enabled=False)
+    page = ctx.new_page()
+    page.goto(f"{BASE}/index.html", wait_until="load")
+    page.wait_for_timeout(250)
+
+    h1 = " ".join(page.inner_text("#gameTitle").split())
+    check("nojs: JS 꺼진 첫 HTML에서 히어로 h1 보임 = '날씨가 뒤집는 AI 추천 판도'", h1 == "날씨가 뒤집는 AI 추천 판도" and page.locator("#gameTitle").is_visible(), h1)
+    dc = page.locator("#defaultCourse")
+    check("nojs: #defaultCourse(서울 기준 기본 추천 코스)가 정적 HTML에 그대로 보임", dc.count() == 1 and dc.is_visible())
+    steps = page.locator("#dcSteps .cstep")
+    check("nojs: 기본 코스 3단계 카드가 모두 렌더됨", steps.count() == 3, steps.count())
+    cats = page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => e.dataset.cat)")
+    expected = CT.COURSE_TABLE["freeze"]["duo"]["evening"]
+    check("nojs: 3단계 업종 = 한파×연인·친구×밤 규칙표(카페 및 베이커리 → 외식 프랜차이즈 → K-드라마)", cats == expected, cats)
+    tops = [CAT[k]["rankings"][0] for k in expected]
+    names = page.eval_on_selector_all("#dcSteps .cstep .cstep-brand", "els => els.map(e => e.textContent.trim())")
+    check("nojs: 3단계 브랜드 = 스냅샷 1위 실브랜드(컴포즈커피·맘스터치·갯마을 차차차)", names == [t["name"] for t in tops], names)
+    dc_txt = page.inner_text("#defaultCourse")
+    dc_norm = dc_txt.replace("\u00a0", " ")
+    ranks_txt = page.eval_on_selector_all("#dcSteps .cstep-rank", "els => els.map(e => e.textContent.trim())")
+    check("nojs: 3단계 점수(196.17·114.05·112.28점)와 'AI 추천 1위' 배지 3개 표시", all(num2(t["score"]) + "점" in dc_norm for t in tops) and ranks_txt == ["AI 추천 1위"] * 3, ranks_txt)
+    ev_need = ["26.36", "13.4%", "23.59", "20.7%", "4.81", "4.3%", "경합", "독주", "혼전", "상위 3개 점유율", "지난주 2위 → 이번 주 1위", "지난주 1위 → 이번 주 1위", "측정 주 " + WEEK, "방법론 v7.3"]
+    check("nojs: 데이터 근거 수치(1·2위 격차·격차율·판정·점유율·주간 변동·측정 주·방법론) 모두 텍스트로 노출", all(k in dc_norm for k in ev_need), [k for k in ev_need if k not in dc_norm])
+    brand_links = page.eval_on_selector_all("#dcSteps a[href^='https://www.genrank.com/ko-kr/e/']", "els => els.map(e => e.getAttribute('href'))")
+    cat_links = page.eval_on_selector_all("#dcSteps a[href^='https://www.genrank.com/ko-kr/c/']", "els => els.map(e => e.getAttribute('href'))")
+    check("nojs: 3단계 브랜드 원문 GenRank <a href> 링크 = 스냅샷 URL과 일치", brand_links == [t["url"] for t in tops], brand_links)
+    check("nojs: 3개 업종 원문 GenRank 링크 + 플레이스 업종 지도 링크(네이버 2·카카오 2)", sorted(set(cat_links)) == sorted(CAT[k]["url"] for k in expected) and page.locator("#dcSteps a[href^='https://map.naver.com/p/search/']").count() == 2 and page.locator("#dcSteps a[href^='https://map.kakao.com/link/search/']").count() == 2, cat_links)
+    check("nojs: 선정 이유 '왜 이 단계인가 — 날씨 × GenRank 판도' 3개", dc_txt.count("왜 이 단계인가 — 날씨 × GenRank 판도") == 3)
+    check("nojs: 기본 날씨 상태 배지 = '서울 기준 기본 시나리오 · 영하/강수 대비 실내 추천 코스'", page.inner_text("#dcModeBadge").strip() == "서울 기준 기본 시나리오 · 영하/강수 대비 실내 추천 코스", page.inner_text("#dcModeBadge"))
+    live_state = page.inner_text("#dcLiveState")
+    check("nojs: '실시간 Open-Meteo 연동 중' 안내 + '실시간 날씨로 갱신' 링크", "실시간 Open-Meteo 연동 중" in live_state and page.locator("#dcLiveBtn").count() == 1 and page.inner_text("#dcLiveBtn").strip() == "실시간 날씨로 갱신", live_state)
+    wc_txt = page.inner_text("#weatherCard")
+    check("nojs: 날씨 카드도 빈 로딩이 아니라 기본 시나리오(한파 · 영하 실내 코스) 표시", "한파 · 영하 실내 코스" in wc_txt and "기본 시나리오 · 영하/강수 대비 실내 추천 코스" in wc_txt, wc_txt[:160])
+    title_txt = page.inner_text("#screen-title")
+    loads = [bad for bad in ("날씨를 불러오는 중", "날씨 불러오는 중", "불러오고 있어요", "불러오는 대로", "날씨 불러오는 중…") if bad in title_txt]
+    check("nojs: 첫 화면(#screen-title)에 빈 로딩 문구 0건", len(loads) == 0, loads)
+    check("nojs: 정적 조건 칩 렌더(지역 9·날짜 3·일정 3·동행 3)", page.locator("#cityChips .chip").count() == 9 and page.locator("#dateChips .chip").count() == 3 and page.locator("#slotChips .chip").count() == 3 and page.locator("#compChips .chip").count() == 3)
+    mini = page.locator("#dcMini")
+    mini_txt = page.inner_text("#dcMini")
+    check("nojs: 첫 화면(#dcMini)에 기본 코스 3단계 실브랜드·점수·1·2위 격차·판정·주간 변동이 바로 보임",
+          mini.is_visible() and all(k in mini_txt for k in ("컴포즈커피", "196.17점", "맘스터치", "114.05점", "갯마을 차차차", "112.28점", "26.36점", "13.4%", "23.59점", "20.7%", "4.81점", "4.3%", "경합", "독주", "혼전", "지난주 2위 → 이번 주 1위", "측정 주 " + WEEK)),
+          mini_txt[:200])
+    mb = mini.bounding_box()
+    check("nojs: #dcMini 가 1280×720 첫 뷰포트 안(스크롤 없이 보임)", mb is not None and mb["y"] >= 0 and mb["y"] + mb["height"] <= 720, mb)
+    mini_src = page.eval_on_selector_all("#dcMini a.dc-mini-src", "els => els.map(e => e.getAttribute('href'))")
+    check("nojs: #dcMini 3단계 GenRank 브랜드 원문 링크 = 스냅샷 URL", mini_src == [t["url"] for t in tops], mini_src)
+    mini_steps = page.eval_on_selector_all("#dcMini a.dc-mini-link", "els => els.map(e => e.getAttribute('href'))")
+    check("nojs: #dcMini 각 단계 링크 = #dcStep1~3 (아래 상세 카드로 이동) · 카드 존재", mini_steps == ["#dcStep1", "#dcStep2", "#dcStep3"] and all(page.locator(f"#dcStep{i}").count() == 1 for i in (1, 2, 3)), mini_steps)
+    cross = page.inner_text("#dcCross")
+    check("nojs: 교차 인사이트 — '날씨가 실내·실외를 뒤집는다' + 20개 업종·300개 브랜드·12개 업종 필터 체인", all(k in cross for k in ("날씨가 실내·실외를 뒤집는다", "20개 업종", "300개 브랜드 카드", "292", "12개 업종", "3개 업종", "1위 3개 브랜드")))
+    check("nojs: 교차 비교표 4개 날씨 모드 행 + 쾌적 야외 1단계 '식물 및 가드닝(산세베리아 …)' + '야외 포함'", page.locator("#dcCross .dc-flip-table tbody tr").count() == 4 and "식물 및 가드닝" in cross and "산세베리아" in cross and "야외 포함" in cross)
+    check("nojs: 판도 지수 정의(격차율·상위 3개 점유율·주간 변동·독주/경합/혼전) + 전체 평균 격차율", all(k in cross for k in ("1·2위 격차율", "상위 3개 점유율", "주간 변동", "독주", "경합", "혼전", "평균 격차율")))
+    check("nojs: 출처·측정 주·데이터 기준일 표기(스크롤 없이 정적)", "출처: GenRank.com · 측정 주 " + WEEK in dc_norm and "Open-Meteo" in dc_norm)
+    sw = page.evaluate("() => document.documentElement.scrollWidth")
+    check("nojs: JS 꺼짐 1280에서 가로 스크롤 0", sw <= 1280, sw)
+    page.screenshot(path=os.path.join(VERIFY, "v32_static_nojs_1280.png"))
+    page.locator("#defaultCourse").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(VERIFY, "v32_static_nojs_course_1280.png"))
+    page.locator("#dcCross").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(VERIFY, "v32_static_nojs_cross_1280.png"))
+    ctx.close()
+    return bucket
+
+
 # ---------------------------------------------------------------------------
 # 8. 정적 페이지·검색 노출 구조 회귀 + 저장소 위생
 # ---------------------------------------------------------------------------
@@ -997,9 +1120,9 @@ def run_static_checks():
 
     st_home, home = get("/index.html")
     title_m = re.search(r"<title>(.*?)</title>", home, re.S)
-    check("static: 홈 HTTP 200 · 고유 title(v3.1 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.1" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
+    check("static: 홈 HTTP 200 · 고유 title(v3.2 · 날씨가 뒤집는 AI 추천 판도 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.2" in title_m.group(1) and "날씨가 뒤집는 AI 추천 판도" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
     desc_m = re.search(r'<meta name="description" content="(.*?)">', home, re.S)
-    check("static: 홈 meta description에 Open-Meteo·GenRank·.ics·공유 카드", desc_m and all(k in desc_m.group(1) for k in ("Open-Meteo", "GenRank.com", ".ics", "공유 카드")), desc_m and desc_m.group(1)[:80])
+    check("static: 홈 meta description에 판도 지수·정적 기본 코스·Open-Meteo·GenRank·.ics·공유 카드", desc_m and all(k in desc_m.group(1) for k in ("판도 지수", "서울 기준 기본 추천 코스", "Open-Meteo", "GenRank.com", ".ics", "공유 카드")), desc_m and desc_m.group(1)[:80])
     check("static: 홈 canonical·og:url·og:image 모두 github.io", 'rel="canonical" href="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:url" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:image" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/assets/og/og-cover.png"' in home)
     check("static: 홈 JSON-LD(WebApplication · 존킴(Johnkim) · GenRank·Open-Meteo)", "WebApplication" in home and "존킴(Johnkim)" in home and "Open-Meteo" in home)
     check("static: 홈 정적 HTML에 플래너 구조·SEO 두루마리 함께 존재", all(k in home for k in ('id="weatherCard"', 'id="btnMakeCourse"', 'id="screen-course"', 'id="movers"', 'id="landscape"', 'id="industries"', 'id="courses"', 'id="bookmarks"')))
@@ -1052,12 +1175,25 @@ def run_static_checks():
     check("hygiene: 저장소 전체 민감 패턴 4종 0건", len(bad_hits) == 0, bad_hits)
     check("hygiene: 제작자 표기 존킴(Johnkim) 존재", "존킴(Johnkim)" in home)
 
+    # ---- v3.2 README 맨 위 35줄 · PROPOSAL · OG 동기화
+    readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    top35 = readme.splitlines()[:35]
+    top35_txt = "\n".join(top35)
+    check("v3.2 docs: README 맨 위 35줄 안에 서비스 설명·정적 기본 코스·실행법·API 3경로·상태 처리 표·디자인 시스템 표",
+          all(k in top35_txt for k in ("v3.2", "정적 기본 코스", "python3 -m http.server", "GET /categories", "Open-Meteo", "상황", "실제 동작", "디자인 시스템", "팔레트", "서체")),
+          [k for k in ("v3.2", "정적 기본 코스", "python3 -m http.server", "GET /categories", "Open-Meteo", "상황", "실제 동작", "디자인 시스템", "팔레트", "서체") if k not in top35_txt])
+    prop = open(os.path.join(ROOT, "docs", "PROPOSAL.md"), encoding="utf-8").read()
+    check("v3.2 docs: PROPOSAL.md v3.2 동기화(정적 기본 코스·판도 지수·의사결정 엔진)", all(k in prop for k in ("v3.2", "정적 기본 코스", "판도 지수", "의사결정 엔진")))
+    og = open(os.path.join(ROOT, "assets", "og", "og-cover.png"), "rb").read()
+    check("v3.2 docs: og-cover.png 존재·1200x630 PNG", og[:8] == b"\x89PNG\r\n\x1a\n" and og[16:24] == (1200).to_bytes(4, "big") + (630).to_bytes(4, "big"))
+    check("v3.2 docs: index.html 정적 기본 코스에 판도 지수·정적 HTML 기본 코스 문구", "정적 HTML 기본 코스" in home and "GenRank 판도 지수" in home)
+
 
 def main():
     srv = start_server()
     from playwright.sync_api import sync_playwright
 
-    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.1"}
+    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.2"}
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
@@ -1068,6 +1204,7 @@ def main():
             run_weather_slow(browser)
             run_weather_timeout(browser)
             run_geo(browser)
+            run_static_nojs(browser)
             browser.close()
     finally:
         run_static_checks()
