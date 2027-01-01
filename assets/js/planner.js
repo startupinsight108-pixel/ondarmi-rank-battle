@@ -1,5 +1,5 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v3.2 · planner.js — 「날씨가 뒤집는 AI 추천 판도」
+   온닮이 랭크 대전 v3.3 · planner.js — 「날씨가 뒤집는 AI 추천 판도」
    - GenRank 판도 지수(1·2위 격차·독주/경합/혼전 판정·상위 3개 점유율·주간 변동) × Open-Meteo 실시간 날씨
      → 실내·실외 선택을 뒤집는 3단계 코스 의사결정 엔진
    - v3.2: index.html 에 정적으로 박힌 「서울 기준 기본 추천 코스」(#defaultCourse)를
@@ -30,7 +30,7 @@
   if (!rb) return;
 
   const SITE = rb.site;
-  const VERSION = 'v3.2';
+  const VERSION = 'v3.3';
   const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
   const WEATHER_TIMEOUT_MS = 8000;
   const WEATHER_SLOW_MS = 4000;
@@ -545,6 +545,94 @@
     );
   }
 
+  // --------------------------------------------------------------------------
+  // v3.3 「GenRank 판도 역전 × 날씨 민감도」 시그널 보드
+  // build_pages.py dc_signal_html() 과 같은 스냅샷 수치·같은 문구를 JS에서도 다시 계산한다.
+  // --------------------------------------------------------------------------
+  function dcSignalHtml() {
+    const st = rb.getState();
+    const ins = st.ins || { categories: [], overall: { counts: { up: 0, down: 0, same: 0, new: 0 } } };
+    const rcBy = new Map((ins.categories || []).map((c) => [c.key, c]));
+    const o = ins.overall || {};
+    const cnt = o.counts || { up: 0, down: 0, same: 0, new: 0 };
+    const usedSet = new Set();
+    Object.keys(COURSE_TABLE).forEach((md) =>
+      Object.keys(COURSE_TABLE[md]).forEach((cp) => Object.keys(COURSE_TABLE[md][cp]).forEach((sl) => COURSE_TABLE[md][cp][sl].forEach((k) => usedSet.add(k))))
+    );
+    const used = Array.from(usedSet).sort();
+    const nUsed = used.length;
+    const weak = used
+      .filter((k) => rcBy.get(k) && Number(rcBy.get(k).gap12_pct) < 20)
+      .sort((a, b) => Number(rcBy.get(a).gap12_pct) - Number(rcBy.get(b).gap12_pct) || (a < b ? -1 : a > b ? 1 : 0));
+    const nWeak = weak.length;
+    const weakPct = ((nWeak / nUsed) * 100).toFixed(1) + '%';
+    const thin = rcBy.get(weak[0]);
+    const weakTxt = weak.map((k) => `${esc(rcBy.get(k).name_ko)} ${Number(rcBy.get(k).gap12_pct).toFixed(1)}%`).join(' · ');
+    const changed = [];
+    (ins.categories || []).forEach((c) => {
+      if (c.prev_available === false || !c.top1) return;
+      const prev = c.top1.previous_rank;
+      if (prev == null || Number(prev) === 1) return;
+      const sc = catOf(c.key);
+      const pl = sc && sc.rankings ? sc.rankings.find((r) => Number(r.previous_rank) === 1) : null;
+      if (pl) changed.push({ c, pl });
+    });
+    const chTxt = changed.map(({ c, pl }) => `${esc(c.name_ko)}: ${esc(pl.name)} → ${esc(c.top1.name)}`).join(' · ');
+    const chAllUsed = changed.length > 0 && changed.every(({ c }) => usedSet.has(c.key));
+    const nFlipArr = [];
+    const sameSlots = new Set();
+    const rows = COMPS.map((cp) => {
+      const cells = SLOTS.map((sl) => {
+        const fk = COURSE_TABLE.freeze[cp.id][sl.id][0];
+        const mk = COURSE_TABLE.mild[cp.id][sl.id][0];
+        const flip = DC_OUTDOOR.has(mk);
+        if (flip) nFlipArr.push(1);
+        else sameSlots.add(sl.name);
+        const cls = flip ? 'dm-flip' : 'dm-same';
+        const tag = flip ? '▲ 야외로 뒤집힘' : '그대로 · 실내';
+        return `<td class="dm-cell ${cls}"><span class="dm-chain"><a href="cat/${esc(fk)}/index.html">${esc(catOf(fk).name_ko)}</a> → <a href="cat/${esc(mk)}/index.html">${esc(catOf(mk).name_ko)}</a></span><span class="dm-tag ${cls}">${tag}</span></td>`;
+      }).join('');
+      return `<tr><th scope="row">${esc(cp.name)}</th>${cells}</tr>`;
+    }).join('\n');
+    const nFlip = nFlipArr.length;
+    const nCells = COMPS.length * SLOTS.length;
+    const nSame = nCells - nFlip;
+    const flipPct = ((nFlip / nCells) * 100).toFixed(1) + '%';
+    const headCells = SLOTS.map((sl) => `<th scope="col">${esc(sl.name)} <span>${esc(sl.sub)}</span></th>`).join('');
+    const sameTxt = Array.from(sameSlots).sort().join('·');
+    const outBy = {};
+    ['freeze', 'precip', 'heat', 'mild'].forEach((md) => {
+      let n = 0;
+      COMPS.forEach((cp) => SLOTS.forEach((sl) => COURSE_TABLE[md][cp.id][sl.id].forEach((k) => { if (DC_OUTDOOR.has(k)) n += 1; })));
+      outBy[md] = n;
+    });
+    const indoorZero = outBy.freeze === 0 && outBy.precip === 0 && outBy.heat === 0;
+    const outTxt = indoorZero ? '<b>야외 업종이 한 번도 쓰이지 않았습니다</b>(0회)' : `야외 업종 ${outBy.freeze + outBy.precip + outBy.heat}회`;
+    const nMoved = cnt.up + cnt.down;
+    const nRanked = cnt.up + cnt.down + cnt.same + cnt.new;
+    const movedPct = ((nMoved / nRanked) * 100).toFixed(1) + '%';
+    return `<div class="dc-signal" id="dcSignal" data-weak="${nWeak}" data-used="${nUsed}" data-flipped="${nFlip}" data-cells="${nCells}" data-changed="${changed.length}" data-moved="${nMoved}" data-ranked="${nRanked}" aria-label="GenRank 판도 역전 × 날씨 민감도 요약">
+      <p class="ds-h">GenRank 판도 역전 × 날씨 민감도 — 이번 주 스냅샷에서 자동 계산한 4개 지표</p>
+      <ul class="ds-tiles">
+        <li class="ds-tile"><span class="ds-k">판도 역전 감시 지수</span><span class="ds-v"><b>${nWeak}</b><small>/${nUsed} 업종</small></span><span class="ds-u">${weakPct}</span><span class="ds-d">코스 규칙표 ${nUsed}개 업종 중 1·2위 격차율 20% 미만(경합·혼전) ${nWeak}개 — 다음 주 1위가 뒤집혀도 놀랍지 않은 업종. 가장 얇은 1위는 ${esc(thin.name_ko)} ${rb.f2(thin.gap12)}점(${Number(thin.gap12_pct).toFixed(1)}%) 차 — ${esc(thin.top1.name)} ${rb.f2(thin.top1.score)}점 vs ${esc(thin.top2.name)} ${rb.f2(thin.top2.score)}점.</span><span class="ds-more">경합·혼전 ${nWeak}개: ${weakTxt}</span></li>
+        <li class="ds-tile"><span class="ds-k">이번 주 1위 교체</span><span class="ds-v"><b>${changed.length}</b><small>곳</small></span><span class="ds-d">20개 업종 중 1위가 바뀐 업종 — ${chTxt}.${chAllUsed ? ' 모두 코스 규칙표 12개 업종 안.' : ''}</span></li>
+        <li class="ds-tile"><span class="ds-k">날씨 뒤집기 민감도</span><span class="ds-v"><b>${nFlip}</b><small>/${nCells} 칸</small></span><span class="ds-u">${flipPct}</span><span class="ds-d">동행×일정 ${nCells}칸 중 한파 1단계 → 쾌적 야외 1단계가 실내→야외로 뒤집히는 칸 ${nFlip}. 그대로인 ${nSame}칸은 모두 ‘${esc(sameTxt)}’ 일정이며, 한파·비·눈·무더위 모드(각 9칸)에는 ${outTxt}.</span><span class="ds-more">쾌적 야외 27칸 중 야외 업종 ${outBy.mild}칸(모두 1단계) · 한파·비·눈·무더위는 야외 ${indoorZero ? 0 : outBy.freeze + outBy.precip + outBy.heat}회</span></li>
+        <li class="ds-tile"><span class="ds-k">주간 순위 요동</span><span class="ds-v"><b>${nMoved}</b><small>/${nRanked} 카드</small></span><span class="ds-u">${movedPct}</span><span class="ds-d">순위 변동 집계 대상 ${nRanked}장 중 순위가 바뀐 카드 ${nMoved}장(상승 ${cnt.up} · 하락 ${cnt.down}). 변동 없음 ${cnt.same}장 · 신규 진입 ${cnt.new}장. 편의점 15장은 이번 주 첫 측정이라 제외.</span></li>
+      </ul>
+      <p class="table-hint">표를 좌우로 밀면 전체 열이 보입니다 →</p>
+      <div class="table-scroll">
+      <table class="dc-matrix">
+        <caption>날씨 민감도 매트릭스 — 동행×일정 ${nCells}칸의 1단계가 한파(실내)에서 쾌적 야외(1~27°C)로 갈 때. ${nFlip}칸이 야외 업종으로 뒤집히고 ${nSame}칸(모두 ‘${esc(sameTxt)}’)은 그대로입니다.</caption>
+        <thead><tr><th scope="col">동행 · 일정</th>${headCells}</tr></thead>
+        <tbody>
+${rows}
+        </tbody>
+      </table>
+      </div>
+      <p class="dm-note" id="dmNote">표 읽는 법 — 왼쪽 업종이 한파 모드 1단계, 오른쪽 업종이 쾌적 야외 모드 1단계입니다. 모두 GenRank.com 측정 주 ${esc(st.week || '')} 각 업종 AI 추천 1위 브랜드를 쓰는 업종이며, 업종 이름을 누르면 그 업종 1위 브랜드·격차·추천 코스로 이동합니다.</p>
+    </div>`;
+  }
+
   function dcCrossHtml(comp, slot, curMode) {
     const st = rb.getState();
     const o =
@@ -602,7 +690,9 @@
       `② 상위 3개 점유율 = 상위 3개 점수 합÷상위 15개 점수 합×100 ③ 주간 변동 = 지난주 순위 → 이번 주 순위. ` +
       `전체 20개 업종 평균 격차율 ${Number(o.avg_gap_pct).toFixed(1)}%, 독주 ${rc['독주'] ?? 0} · 경합 ${rc['경합'] ?? 0} · 혼전 ${rc['혼전'] ?? 0} 업종.`;
     return `<h3 class="dc-cross-h">날씨가 실내·실외를 뒤집는다 — GenRank 판도 지수 × 날씨 교차 인사이트</h3>
+      ${dcSignalHtml()}
       <p class="dc-filter" id="dcFilter">${filter}</p>
+      <p class="table-hint">표를 좌우로 밀면 전체 열이 보입니다 →</p>
       <div class="table-scroll">
       <table class="dc-flip-table">
         <caption>같은 조건(${esc(compOf(comp).name)} · 반나절)에서 날씨 모드 4종이 고르는 3단계 — 한파(실내)와 쾌적 야외(야외)에서 1단계가 뒤집힙니다</caption>

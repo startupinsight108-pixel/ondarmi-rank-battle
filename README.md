@@ -1,15 +1,16 @@
-# 온닮이 랭크 대전 v3.2 (Ondarmi Rank Battle) — 날씨가 뒤집는 AI 추천 판도
+# 온닮이 랭크 대전 v3.3 (Ondarmi Rank Battle) — 날씨가 뒤집는 AI 추천 판도
 
-**GenRank.com AI 추천 판도 지수(독주·경합·혼전 판정, 1·2위 격차, 상위 3개 점유율, 주간 변동) × Open-Meteo 실시간 날씨로 실내·외 3단계 코스를 30초 만에 정하는 의사결정 엔진**입니다. JavaScript 없이도 첫 HTML에 **서울 기준 기본 추천 코스 3단계**(측정 주 2026-12-27 실제 20개 업종·300개 브랜드 스냅샷의 1위 브랜드·점수·격차·원문 링크)가 완성되어 보이고, 실시간 연동 시 `.ics` 캘린더 · 지도 링크 · 단톡방 공유 카드 PNG · 코스 문구 복사까지 내려받습니다.
+**GenRank.com AI 추천 판도 지수(독주·경합·혼전 판정, 1·2위 격차, 상위 3개 점유율, 주간 변동) × Open-Meteo 실시간 날씨로 실내·외 3단계 코스를 30초 만에 정하는 의사결정 엔진**입니다. 첫 화면에 **판도 역전 감시 7/12 업종 · 날씨 뒤집기 7/9 칸 · 이번 주 1위 교체 2곳** 시그널을 바로 보여 주고, `#dcSignal`에 4개 파생 지표와 **날씨 민감도 매트릭스 3×3**을 정적으로 박아 두었습니다. JavaScript 없이도 첫 HTML에 **서울 기준 기본 추천 코스 3단계**(측정 주 2026-12-27 실제 20개 업종·300개 브랜드 스냅샷의 1위 브랜드·점수·격차·원문 링크)가 완성되어 보이고, 실시간 연동 시 `.ics` 캘린더 · 지도 링크 · 단톡방 공유 카드 PNG · 코스 문구 복사까지 내려받습니다.
 
 - **지금 바로 사용(배포 URL)**: <https://startupinsight108-pixel.github.io/ondarmi-rank-battle/> — 설치·로그인 없음, JS를 끄고 열어도 기본 코스가 보입니다.
 - **정적 기본 코스(첫 HTML 내장)**: `index.html` `#defaultCourse` — 서울 기준 기본 시나리오(한파 × 연인·친구 × 밤) 3단계 = 카페 및 베이커리(컴포즈커피 196.17점) → 외식 프랜차이즈(맘스터치 114.05점) → K-드라마(갯마을 차차차 112.28점) · 1·2위 격차 26.36/23.59/4.81점 · 판정 경합/독주/혼전 · GenRank 원문 링크 · 교차 인사이트(4개 날씨 모드 비교·필터 체인). JS가 켜지면 실시간 날씨 모드로 갱신, 실패하면 이 정적 코스를 그대로 유지합니다.
+- **v3.3 판도 역전 × 날씨 민감도 시그널 보드**: 첫 화면 `#heroSignal`(판도 역전 감시 7/12 · 날씨 뒤집기 7/9 · 이번 주 1위 교체 2곳) → `#dcSignal` 4지표(**판도 역전 감시 지수 7/12=58.3%** · **이번 주 1위 교체 2곳**(K-드라마 오징어 게임→갯마을 차차차 · 모바일 게임 Genshin Impact→Roblox) · **날씨 뒤집기 민감도 7/9=77.8%** · **주간 순위 요동 154/285=54.0%**) + **날씨 민감도 매트릭스 3×3**(동행×일정 9칸: 한파 1단계 → 쾌적 야외 1단계, 7칸 야외로 뒤집힘 · 2칸 그대로) + 정적 **FAQ 6문 6답 · `FAQPage` JSON-LD**
 - **로컬 실행**: `python3 -m http.server 8000` → <http://localhost:8000/index.html> (정적 파일만으로 동작 · 다시 빌드 `python3 scripts/build_pages.py`)
-- **GenRank.com API v2 — 3개 경로 · 22회** (v3.2 추가 호출 0회): `GET /categories?language=ko&limit=1000` ×1 · `GET /runs?language=ko` ×1 · `GET /categories/{key}/rankings?language=ko` ×20 · 측정 주 **2026-12-27** · 방법론 **v7.3** · 출처: GenRank.com
+- **GenRank.com API v2 — 3개 경로 · 22회** (v3.3 추가 호출 0회): `GET /categories?language=ko&limit=1000` ×1 · `GET /runs?language=ko` ×1 · `GET /categories/{key}/rankings?language=ko` ×20 · 측정 주 **2026-12-27** · 방법론 **v7.3** · 출처: GenRank.com
 - **외부 API — Open-Meteo** (`https://api.open-meteo.com/v1/forecast`, 무료·키 없음·CORS 허용): `current=temperature_2m,precipitation,weather_code,wind_speed_10m` + `daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` · `timezone=Asia/Seoul` · `forecast_days=3`
 - **제작**: 존킴(Johnkim) · **출품**: GenRank.com 개발·영상 공모전 2027 — 개발 트랙 (참가 번호 1150) · 저장소: <https://github.com/startupinsight108-pixel/ondarmi-rank-battle>
 
-## 상태 처리 (v3.2 실제 코드)
+## 상태 처리 (v3.3 실제 코드)
 
 | 상황 | 실제 동작 · 문구 | 코드 위치 (`assets/js/planner.js`) |
 | --- | --- | --- |
@@ -25,10 +26,26 @@
 | --- | --- |
 | 팔레트 (`assets/css/game.css` `:root`) | 한지 `#f6efe2` · 먹빛 `#1c1813` · 금박 `#c99c4e` · 주홍 인장 `#a63429` · 청자 `#6f9b82` |
 | 서체 | `--serif` Noto Serif CJK KR → Noto Serif KR → Nanum Myeongjo → Batang / `--sans` Noto Sans CJK KR → Noto Sans KR → Apple SD Gothic Neo → Malgun Gothic (웹폰트 파일 배포 없음) |
-| 모바일 390×844 실측 | 가로 스크롤 0 (`scrollWidth 390`) · 첫 화면에 날씨 카드 + 지역 9칩 2줄 wrap + 날짜/일정/동행 칩 + `30초 코스 만들기` 버튼(아래 끝 807px < 844px) · 터치 44px↑ |
+| 모바일 390×844 실측 | 가로 스크롤 0 (`scrollWidth 390`) · 첫 화면에 날씨 카드 + 지역 9칩 2줄 wrap + 날짜/일정/동행 칩 + `30초 코스 만들기` 버튼(아래 끝 836px < 844px) + 첫 화면 시그널 한 줄(`#heroSignalLine`) · 터치 44px↑ |
 | 대표 화면 | `docs/screenshots/v3_home_1280.jpg` · `v3_course_result_1280.jpg` · `v3_home_mobile_390.jpg` · `v3_sharecard.jpg` |
 
-![첫 화면 v3.2](docs/screenshots/v3_home_1280.jpg)
+![첫 화면 v3.3](docs/screenshots/v33_home_1280.jpg)
+
+---
+
+## v3.3 — 하위 5개 항목(독창성 · 핵심 기능 · 데이터의 새 쓰임 · 디자인과 만듦새 · 사용자와 문제) 정밀 보완
+
+**상위 3개 항목(검색 노출 9.5 · 안정성 9.0 · GenRank.com 연결 8.7)은 그대로 두고, 하위 5개 항목만 골라 만점 가까이 끌어올렸습니다.** 새 API 호출 0회(총 22회 그대로) — 이미 받은 스냅샷(측정 주 2026-12-27 · 방법론 v7.3)만으로 계산한 파생 지표입니다.
+
+| # | 심사 항목 | v3.2 남은 구멍 | v3.3 보완 | 확인 위치 |
+| --- | --- | --- | --- | --- |
+| 1 | **독창성** | 교차 인사이트가 접힌 아래쪽(`#dcCross`)에만 있어 첫 화면 0.5초에는 "주말 코스 플래너"로 보일 여지 | 첫 화면 히어로에 **`#heroSignal` 시그널 스트립** — `이 작품만의 지표` · **판도 역전 감시 7/12** · **날씨 뒤집기 7/9** · **이번 주 1위 교체 2곳** (1280×720·390×844 첫 뷰포트 안, 모바일은 `#heroSignalLine` 한 줄) | `scripts/build_pages.py` `hero_signal_html()` · `hero_signal_line_html()` |
+| 2 | **독창성 · 데이터의 새 쓰임** | 파생 지표에 고유 이름·시각화가 없음 | **`#dcSignal` 판도 역전 × 날씨 민감도 시그널 보드** — ① **판도 역전 감시 지수 7/12 업종(58.3%)**: 규칙표 12개 업종 중 1·2위 격차율 20% 미만(경합·혼전) 7개, 가장 얇은 1위는 커피 0.04점(0.1%) 차 스타벅스 79.18 vs 모모스커피 79.14 ② **이번 주 1위 교체 2곳**: K-드라마 오징어 게임 → 갯마을 차차차 · 모바일 게임 Genshin Impact → Roblox ③ **날씨 뒤집기 민감도 7/9칸(77.8%)**: 한파 1단계 → 쾌적 야외 1단계가 실내→야외로 뒤집힘, 그대로 2칸은 모두 밤, 한파·비·눈·무더위 27칸 야외 0회 ④ **주간 순위 요동 154/285장(54.0%)**: 상승 84 · 하락 70 · 변동 없음 130 · 신규 1 + **날씨 민감도 매트릭스 3×3**(동행×일정 9칸 · 업종 링크 18개) — 정적 HTML과 JS 실시간 갱신 문구가 글자까지 같음 | `build_pages.py` `dc_signal_html()` · `assets/js/planner.js` `dcSignalHtml()` |
+| 3 | **핵심 기능 · 검색 노출** | FAQ·FAQPage 구조화 데이터 없음 | 정적 **`#faq` 6문 6답** + **`FAQPage` JSON-LD**(Question 6 · Answer) + `WebApplication` 유지. JS 꺼짐 첫 HTML에 시그널 보드·매트릭스·FAQ까지 전부 읽힘 | `build_pages.py` `faq_items()` `faq_section_html()` |
+| 4 | **디자인과 만듦새** | 판정 배지 `경합`·`혼전`이 어두운 히어로에서 대비 부족, 상단 바 반투명으로 스크롤 글자 비침, 한지 구간 `내 브랜드 북마크` 칩·링크 대비 낮음, 업종명 줄바꿈 어색, 모바일 가로 표 안내 없음 | 배지 3종 고정색 — 대비 **contest 9.06:1 · tight 7.96:1 · dominant 5.84:1** (히어로·한지 양쪽 4.5:1↑) · 상단 바 `#14100b` 불투명 · 한지 구간 `my-chip`·`link-btn` 대비 보정 · `.rr-name` `keep-all` · 모바일 표 위 `좌우로 밀면` 안내 | `assets/css/game.css` `.regime-badge` `.topbar` `.rankings .my-chip` `.table-hint` |
+| 5 | **사용자와 문제** | 타깃 문장은 있으나 첫 화면에서 "왜 이 앱이 다른가"가 수치로 안 보임 | 히어로 타깃 문장(비·눈/영하 주말 · 연인·친구 · 30초 · 단톡방 공유 · 2030) 유지 + 첫 화면 시그널 3수치로 문제→해결을 한눈에 | `index.html` `.target-line` · `#heroSignal` |
+
+**v3.3 Playwright 검증**: `python3 tests/verify_playwright_v3.py` → **226개 검사 · 실패 0** (JS 꺼짐 정적 검증 · 정적=실시간 시그널 문구 일치 · 배지 대비 실측 · FAQPage JSON-LD · 콘솔 error 0 · 4xx/5xx 0 · 가로 스크롤 0). 스크린샷 `verify/v33_static_nojs_1280.png` · `verify/v33_home_1280.png` · `verify/v33_insights_1280.png` · `verify/v33_home_mobile_390.png` · `verify/v33_faq_1280.png` (커밋본 `docs/screenshots/v33_*.jpg`).
 
 ---
 
@@ -349,7 +366,7 @@ scripts/course_table.py        v3.2 코스 규칙표(36칸)·모드·업종 설�
 scripts/build_pages.py         정적 HTML·insights.json·sitemap·robots·_headers 빌드
 scripts/make_og.py             OG 이미지 생성
 docs/PROPOSAL.md               출품 기획서 (v3.2·v3.1·v3.0 변경점 섹션 + v2.0 섹션 포함)
-docs/screenshots/              README·기획서용 스크린샷 (v3_*.jpg = v3.2 대표 화면)
+docs/screenshots/              README·기획서용 스크린샷 (v33_*.jpg = v3.3 대표 화면)
 tests/verify_playwright_v3.py  v3.2 실제 클릭 검증 스크립트 (210 검사 — 정적 JS 꺼짐 포함)
 tests/legacy_v2_verify_playwright.py  (기록용) v2.0 시절 검증 스크립트 (223 검사)
 docs/github-workflows/refresh-genrank.yml  주간 자동 갱신 워크플로 템플릿

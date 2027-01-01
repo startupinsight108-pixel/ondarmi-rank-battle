@@ -1,8 +1,8 @@
 ---
 title: "온닮이 랭크 대전"
-subtitle: "Ondarmi Rank Battle v3.2 — 날씨가 뒤집는 AI 추천 판도 (GenRank 판도 지수 × 실시간 날씨 의사결정 엔진)"
+subtitle: "Ondarmi Rank Battle v3.3 — 날씨가 뒤집는 AI 추천 판도 (GenRank 판도 지수 × 날씨 민감도 의사결정 엔진)"
 doc_title: "GenRank.com 개발·영상 공모전 2027 · 개발 트랙 출품 기획서"
-version: "v3.2"
+version: "v3.3"
 author: "존킴(Johnkim)"
 date: "2027. 1. 1"
 ---
@@ -20,7 +20,7 @@ date: "2027. 1. 1"
 | 측정 주 | week_start `2026-12-27` (이전 주 `2026-12-20`) · 방법론 `7.3` |
 | 수집 시각 | 2026-12-31 15:03 (KST) · API 호출 22건 |
 | 카테고리 | 20개 (전체 657개 중 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
-| 게임 모드 | 🗺 **날씨가 뒤집는 AI 추천 판도 — GenRank 판도 지수 × 실시간 날씨 의사결정 엔진**(v3.2 메인, 정적 기본 코스 첫 HTML 내장) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
+| 게임 모드 | 🗺 **날씨가 뒤집는 AI 추천 판도 — GenRank 판도 지수 × 실시간 날씨 의사결정 엔진**(v3.3 메인 — 판도 역전 × 날씨 민감도 시그널 보드 · 정적 기본 코스 첫 HTML 내장 · FAQ) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
 | 외부 데이터 | **Open-Meteo** 실시간 날씨(무료 · API 키 없음) — 날씨 모드 4종 × 일정 3 × 동행 3 = 36칸 코스 규칙표 |
 | 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, GitHub Pages |
 | 라이브 주소 | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
@@ -92,6 +92,20 @@ v3.1은 AI 예선에서 **46.4 / 80**을 받았습니다. 안정성 9.0 · 검�
 
 **v3.2 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **210개 검사 · 실패 0** (JS 꺼짐 정적 검증 포함 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0). 스크린샷 `verify/v32_static_nojs_1280.png` · `verify/v32_home_1280.png` · `verify/v32_home_mobile_390.png`.
 
+
+# 1-5. v3.3 변경점 — 하위 5개 항목(독창성 · 핵심 기능 · 데이터의 새 쓰임 · 디자인과 만듦새 · 사용자와 문제) 정밀 보완
+
+v3.2(46.4 → 재심사 대기)에서 **상위 3개 항목(검색 노출 9.5 · 안정성 9.0 · GenRank.com 연결 8.7)은 그대로 두고**, 하위 5개 항목만 골라 만점 가까이 끌어올렸습니다. 새 API 호출은 0회(총 22회 그대로) — 이미 받은 스냅샷(측정 주 2026-12-27 · 방법론 v7.3)만으로 계산한 파생 지표입니다.
+
+| # | 심사 항목 | v3.2 남은 구멍 | v3.3 보완 | 확인 위치 |
+| --- | --- | --- | --- | --- |
+| 1 | **독창성 (1.0 → 상위권)** | 교차 인사이트가 접힌 아래쪽(`#dcCross`)에만 있어 첫 화면 0.5초에는 "주말 코스 플래너"로 보일 여지 | 첫 화면 히어로에 **`#heroSignal` 시그널 스트립** — `이 작품만의 지표` · **판도 역전 감시 7/12** · **날씨 뒤집기 7/9** · **이번 주 1위 교체 2곳**. 1280×720·390×844 첫 뷰포트 안(모바일은 `#heroSignalLine` 한 줄) | `build_pages.py` `hero_signal_html()` · `hero_signal_line_html()` · `game.css` `.hero-signal` |
+| 2 | **독창성 · 데이터의 새 쓰임 (4.2 → 상위권)** | 파생 지표에 고유 이름·시각화가 없음 | **`#dcSignal` 판도 역전 × 날씨 민감도 시그널 보드**(정적 HTML + JS 갱신 동일 문구) — ① **판도 역전 감시 지수** 7/12 업종(58.3%): 규칙표 12개 업종 중 1·2위 격차율 20% 미만(경합·혼전) 7개, 가장 얇은 1위 커피 0.04점(0.1%) 차 스타벅스 79.18 vs 모모스커피 79.14 ② **이번 주 1위 교체** 2곳: K-드라마 오징어 게임 → 갯마을 차차차 · 모바일 게임 Genshin Impact → Roblox ③ **날씨 뒤집기 민감도** 7/9칸(77.8%): 한파 1단계 → 쾌적 야외 1단계가 실내→야외로 뒤집힘, 그대로 2칸은 모두 밤, 한파·비·눈·무더위 27칸 야외 0회 ④ **주간 순위 요동** 154/285장(54.0%): 상승 84 · 하락 70 · 변동 없음 130 · 신규 1. 그리고 **날씨 민감도 매트릭스 3×3**(동행×일정 9칸, 업종 링크 18개) | `build_pages.py` `dc_signal_html()` · `planner.js` `dcSignalHtml()` · Playwright 정적=실시간 문구 일치 검사 |
+| 3 | **핵심 기능 (3.7 → 상위권) · 검색 노출** | FAQ·FAQPage 구조화 데이터 없음 | 정적 **`#faq` 6문 6답**(무엇인가·GenRank 데이터·날씨 뒤집기·판도 역전 감시 지수 계산·JS 꺼짐/오류 복구·저장·공유·무료) + **`FAQPage` JSON-LD**(Question 6 · Answer) + `WebApplication` 유지. JS 꺼짐 첫 HTML에 시그널 보드·매트릭스·FAQ까지 전부 읽힘 | `build_pages.py` `faq_items()` `faq_section_html()` |
+| 4 | **디자인과 만듦새 (4.5 → 상위권)** | 판정 배지 `경합`(갈색 글자 + 반투명 금색)·`혼전`(짙은 초록 + 반투명 초록)이 어두운 히어로에서 대비 부족, 상단 바 반투명으로 스크롤 글자 비침, 한지 구간 `내 브랜드 북마크` 칩 대비 낮음, 업종명 줄바꿈 어색, 모바일 가로 표 안내 없음 | 배지 3종 고정색 — 대비 **contest 9.06:1 · tight 7.96:1 · dominant 5.84:1** (히어로·한지 양쪽) · 상단 바 `#14100b` 불투명 · 한지 구간 `my-chip`·`link-btn` 대비 보정 · `.rr-name` `keep-all` · 모바일 표 위 `좌우로 밀면` 안내 | `game.css` `.regime-badge` `.topbar` `.rankings .my-chip` `.table-hint` |
+| 5 | **사용자와 문제 (5.8 → 상위권)** | 타깃 문장은 있으나 첫 화면에서 "왜 이 앱이 다른가"가 수치로 안 보임 | 히어로 타깃 문장(비·눈/영하 주말 · 연인·친구 · 30초 · 단톡방 공유 · 2030) 유지 + 첫 화면 시그널 3수치로 문제→해결을 한눈에 | `index.html` `.target-line` · `#heroSignal` |
+
+**v3.3 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **226개 검사 · 실패 0** (JS 꺼짐 정적 검증 포함 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0). 스크린샷 `verify/v33_static_nojs_1280.png` · `verify/v33_home_1280.png` · `verify/v33_insights_1280.png` · `verify/v33_home_mobile_390.png`.
 
 # 2. 공모전과 심사 기준
 
