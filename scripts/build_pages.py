@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data/genrank_snapshot.json -> v3.3 정적 HTML / sitemap / robots / _headers + data/insights.json 생성.
+"""data/genrank_snapshot.json -> v3.4 정적 HTML / sitemap / robots / _headers + data/insights.json 생성.
 
 사용:
     python3 scripts/build_pages.py
@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SNAP_PATH = os.path.join(ROOT, "data", "genrank_snapshot.json")
 INS_PATH = os.path.join(ROOT, "data", "insights.json")
 SITE_URL = "https://startupinsight108-pixel.github.io/ondarmi-rank-battle"
-VERSION = "v3.3"
+VERSION = "v3.4"
 GAUGE_MAX = 50.0  # 판도 게이지 눈금 최대(격차율 %)
 
 esc = html.escape
@@ -388,6 +388,181 @@ def dc_signal_html(snap: dict, ins: dict) -> str:
     </div>'''
 
 
+def _origin_path(url: str) -> str:
+    """'https://www.genrank.com/ko-kr/e/…' → 'genrank.com/ko-kr/e/…' (화면에 보이는 주소)."""
+    return urllib.parse.unquote(url or "").replace("https://", "").replace("http://", "")
+
+
+def _signed1(x: float) -> str:
+    s = f"{abs(x):.1f}"
+    return ("+" if x > 0 else "−" if x < 0 else "±") + s
+
+
+def wfi_stats(snap: dict, ins: dict) -> dict:
+    """v3.4 날씨-순위 판도 역전 지수 (Weather-Flip Index) — 스냅샷 실수치만으로 계산.
+
+    동행×일정 9칸(3×3)에서 한파(freeze) 1단계 → 쾌적 야외(mild) 1단계로 바꿀 때
+    ① 1단계 업종(따라서 AI 추천 1위 브랜드)이 바뀌는 칸 수 ② 실내→야외로 뒤집히는 칸 수
+    ③ 그때 1위 격차율(gap12_pct)이 좁아지는·넓어지는·그대로인 칸 수와 평균 변화(%p).
+    assets/js/planner.js `wfiStats()` 와 같은 계산이다.
+    """
+    rc = {c["key"]: c for c in ins["categories"]}
+    comps = ("solo", "duo", "family")
+    slots = ("evening", "halfday", "fullday")
+    flip = out = cells = narrow = widen = same = 0
+    dsum = 0.0
+    for cp in comps:
+        for sl in slots:
+            a = CT.COURSE_TABLE["freeze"][cp][sl][0]
+            b = CT.COURSE_TABLE["mild"][cp][sl][0]
+            cells += 1
+            if a != b:
+                flip += 1
+            if b in CT.OUTDOOR_CATS:
+                out += 1
+            d = rc[b]["gap12_pct"] - rc[a]["gap12_pct"]
+            dsum += d
+            if d < -0.05:
+                narrow += 1
+            elif d > 0.05:
+                widen += 1
+            else:
+                same += 1
+    pv = sum(
+        1 for cp in comps for sl in slots
+        if CT.COURSE_TABLE["freeze"][cp][sl][0] != CT.COURSE_TABLE["precip"][cp][sl][0]
+    )
+    return {
+        "cells": cells, "flip": flip, "out": out, "pct": flip / cells * 100.0,
+        "avg": round(dsum / cells, 1), "narrow": narrow, "widen": widen, "same": same,
+        "precip_diff": pv,
+    }
+
+
+def wfi_card_html(kind: str, key: str, snap_cat: dict, rc: dict, label_html: str) -> str:
+    """WFI 전후 비교 카드 1장 — 업종·AI 추천 1위 브랜드·점수·2위와의 격차·판정·GenRank.com 원문 링크(브랜드+업종)."""
+    name = snap_cat["name_ko"]
+    b = snap_cat["rankings"][0]
+    t2 = snap_cat["rankings"][1] if len(snap_cat["rankings"]) > 1 else None
+    gap = f2(rc["gap12"])
+    gap_pct = f"{rc['gap12_pct']:.1f}%"
+    t2txt = f"2위 {esc(t2['name'])} {f2(t2['score'])}점과 {gap}점({gap_pct}) 차" if t2 else ""
+    origin = _origin_path(b["url"])
+    origin_c = _origin_path(snap_cat["url"])
+    return f'''<div class="wfi-card wfi-{kind}" id="wfi{kind.capitalize()}" data-cat="{esc(key)}" data-brand-id="{esc(b['id'])}" data-regime="{esc(rc['regime'])}" data-gap-pct="{rc['gap12_pct']:.1f}">
+        <p class="wfi-ck">{label_html}</p>
+        <p class="wfi-cat"><a href="cat/{esc(key)}/index.html">{esc(name)}</a> {regime_badge(rc)}</p>
+        <p class="wfi-brand"><span class="wfi-rank">AI 추천 1위</span><b>{esc(b['name'])}</b><span class="wfi-sc">{f2(b['score'])}점</span></p>
+        <p class="wfi-meta">{t2txt}</p>
+        <p class="wfi-links"><a class="wfi-origin" data-origin="genrank" href="{esc(b['url'])}" target="_blank" rel="noopener">GenRank.com 원문 · {esc(origin)} ↗</a><a class="wfi-origin wfi-origin-cat" data-origin="genrank" href="{esc(snap_cat['url'])}" target="_blank" rel="noopener">업종 원문 · {esc(origin_c)} ↗</a></p>
+      </div>'''
+
+
+def wfi_html(snap: dict, ins: dict, base_mode: str = "freeze", target_mode: str = "mild", comp: str = "duo", slot: str = "halfday") -> str:
+    """v3.4 첫 화면 상단 「날씨-순위 판도 역전 지수(Weather-Flip Index)」 시뮬레이터.
+
+    한파 ↔ 다른 날씨 모드로 바꿀 때 1단계 AI 추천 1위가 어떻게 뒤집히는지
+    실제 GenRank 스냅샷 수치(점수·격차·판정)와 원문 링크로 전후 비교한다.
+    JavaScript가 켜지면 planner.js `renderWfi()` 가 같은 계산을 현재 선택(동행·일정·실시간 날씨)으로 다시 그린다.
+    """
+    week = snap.get("week_start", "")
+    cats = {c["key"]: c for c in snap["categories"]}
+    rc = {c["key"]: c for c in ins["categories"]}
+    st = wfi_stats(snap, ins)
+    ka = CT.COURSE_TABLE[base_mode][comp][slot][0]
+    kb = CT.COURSE_TABLE[target_mode][comp][slot][0]
+    ca, cb = cats[ka], cats[kb]
+    ra, rb_ = rc[ka], rc[kb]
+    ba, bb = ca["rankings"][0], cb["rankings"][0]
+    comp_n, slot_n = CT.COMPS[comp], CT.SLOTS[slot]["name"]
+    Ma, Mb = CT.MODES[base_mode], CT.MODES[target_mode]
+    flipped = ka != kb
+    outdoor = kb in CT.OUTDOOR_CATS
+    dgap = round(rb_["gap12_pct"] - ra["gap12_pct"], 1)
+    if flipped:
+        tag = "실내 → 야외" if outdoor else "같은 실내"
+        verdict = (
+            f'<b class="wf-flip">뒤집힘 ▲</b> {comp_n} × {slot_n}: 1위 <b>{esc(ba["name"])} {f2(ba["score"])}점</b>({esc(ca["name_ko"])}) → '
+            f'<b>{esc(bb["name"])} {f2(bb["score"])}점</b>({esc(cb["name_ko"])}) · {tag} · '
+            f'1위 격차율 {ra["gap12_pct"]:.1f}% → {rb_["gap12_pct"]:.1f}% ({_signed1(dgap)}%p)'
+        )
+    else:
+        verdict = (
+            f'<b class="wf-same">그대로</b> {comp_n} × {slot_n}: {esc(Ma["name"])} → {esc(Mb["name"])} 모두 1단계 '
+            f'{esc(ca["name_ko"])} {esc(ba["name"])} {f2(ba["score"])}점 — 이 칸의 1위는 뒤집히지 않습니다.'
+        )
+    modes = ("freeze", "precip", "heat", "mild")
+    mode_btns = "".join(
+        f'<button type="button" class="wfi-mode {CT.MODES[m]["cls"]}{" is-on" if m == target_mode else ""}" data-wfi-mode="{m}" aria-pressed="{"true" if m == target_mode else "false"}"><span>{esc(CT.MODES[m]["name"])}</span><small>{esc({"freeze": "0°C↓", "precip": "비·눈", "heat": "28°C↑", "mild": "1~27°C"}[m])}</small></button>'
+        for m in modes
+    )
+    lbl_a = f'<span class="wc-mode {Ma["cls"]}">{esc(Ma["name"])}</span> 기준 · {"지금 날씨" if base_mode != "freeze" else "0°C↓ 실내"}'
+    lbl_b = f'<span class="wc-mode {Mb["cls"]}">{esc(Mb["name"])}</span> 바뀌면 · {esc({"freeze": "0°C↓", "precip": "비·눈", "heat": "28°C↑", "mild": "1~27°C"}[target_mode])}'
+    avg_txt = _signed1(st["avg"])
+    return f'''<div class="wfi" id="wfi" data-base="{base_mode}" data-target="{target_mode}" data-comp="{comp}" data-slot="{slot}" data-flip="{st["flip"]}" data-cells="{st["cells"]}" data-out="{st["out"]}" data-avg="{st["avg"]}" aria-label="날씨-순위 판도 역전 지수 (Weather-Flip Index) 시뮬레이터">
+      <div class="wfi-head">
+        <p class="wfi-title">날씨-순위 판도 역전 지수 <span lang="en">Weather-Flip Index</span></p>
+        <p class="wfi-score"><b id="wfiScore">{st["flip"]}/{st["cells"]}</b><small>칸</small><span class="wfi-pct" id="wfiPct">{st["pct"]:.1f}%</span></p>
+      </div>
+      <p class="wfi-def" id="wfiDef">동행×일정 9칸에서 <b>{esc(Ma["name"])}</b> ↔ <b>{esc(Mb["name"])}</b>로 바꿀 때 <b>1단계 AI 추천 1위 브랜드가 뒤집히는 칸</b>. 실내→야외 {st["out"]}칸 · 뒤집힌 뒤 1위 격차율 평균 <b>{avg_txt}%p</b>({st["narrow"]}칸 좁아짐 · {st["widen"]}칸 넓어짐 · {st["same"]}칸 그대로) · 비·눈↔한파 1단계가 다른 칸 {st["precip_diff"]}/9.</p>
+      <div class="wfi-modes" id="wfiModes" role="group" aria-label="바꿔 볼 날씨 모드 — 1클릭으로 1위 변동 확인">{mode_btns}</div>
+      <div class="wfi-pair" id="wfiPair">
+      {wfi_card_html("before", ka, ca, ra, lbl_a)}
+      <div class="wfi-arrow" aria-hidden="true">→</div>
+      {wfi_card_html("after", kb, cb, rb_, lbl_b)}
+      </div>
+      <p class="wfi-verdict" id="wfiVerdict" role="status" aria-live="polite">{verdict}</p>
+      <div class="wfi-actions" role="group" aria-label="이 시나리오 바로 쓰기">
+        <button type="button" class="wfi-act" id="wfiShare">공유 카드 PNG</button>
+        <button type="button" class="wfi-act" id="wfiIcs">캘린더 .ics</button>
+        <button type="button" class="wfi-act" id="wfiFav" aria-pressed="false">☆ 즐겨찾기</button>
+        <span class="wfi-act-note">1클릭 → 1위 변동 확인 → 공유·캘린더·즐겨찾기(localStorage)</span>
+      </div>
+      <ul class="wfi-favs" id="wfiFavs" aria-live="polite"><li class="wfi-fav-empty">즐겨찾기한 시나리오가 여기에 쌓입니다 — ☆ 즐겨찾기를 누르면 이 브라우저(localStorage)에 저장되고 다음에 열 때 그대로 복원됩니다.</li></ul>
+      <p class="wfi-foot" id="wfiFoot">기준 칸: {comp_n} × {slot_n} · 측정 주 {esc(week)} · 원문 링크 4개(브랜드 2 + 업종 2, GenRank.com) · 오른쪽 <b>일정·동행 칩</b>을 바꾸면 이 비교도 따라 바뀝니다.</p>
+      <canvas id="wfiCard" width="1080" height="1080" hidden></canvas>
+    </div>'''
+
+
+# ----------------------------------------------------------------------------
+# v3.4 안정성 — 오류·빈 결과 대응 코드 지도 (정적 HTML에 그대로 보이는 증거)
+# ----------------------------------------------------------------------------
+def resilience_section_html(snap: dict, ins: dict) -> str:
+    week = snap.get("week_start", "")
+    rows = [
+        ("첫 HTML · JS 꺼짐", "<code>#defaultCourse</code> 서울 기본 추천 코스 3단계 + <code>#wfi</code> 판도 역전 전후 카드가 정적으로 완성 — 로딩 문구 없음", "<code>scripts/build_pages.py</code> <code>default_course_html()</code> · <code>wfi_html()</code> · Playwright <code>nojs</code> 검사 30개"),
+        ("로딩 · 느림(4초)", "날씨 카드 <code>오늘 날씨를 불러오고 있어요…</code> → 4초 뒤 <code>날씨 응답이 조금 느려요…</code> (기본 코스·WFI는 그대로 유지)", "<code>assets/js/planner.js</code> <code>fetchWeather()</code> · <code>weatherStateHtml('loading'|'slow')</code> · <code>WEATHER_SLOW_MS=4000</code>"),
+        ("빈 결과(empty)", "Open-Meteo 응답은 200이지만 <code>daily.time</code>이 비었거나 <code>current</code>가 없을 때 — <code>날씨 데이터가 비어 있어요(빈 결과).</code> + 기온 직접 선택 + 정적 기본 코스 유지", "<code>classifyWeatherError(err)</code> → <code>'empty'</code> · <code>weatherStateHtml('empty')</code> · <code>restoreDcStatic()</code>"),
+        ("오프라인 · 네트워크 실패", "<code>navigator.onLine === false</code> 또는 <code>fetch</code> TypeError — <code>오프라인 상태예요. 연결이 돌아오면 자동으로 다시 시도할게요.</code> + <code>online</code> 이벤트에서 자동 재요청 + <code>[날씨 다시 시도]</code>", "<code>fetchWeather()</code> catch → <code>classifyWeatherError()</code> <code>'offline'|'network'</code> · <code>window.addEventListener('online', …)</code>"),
+        ("HTTP 오류(4xx·5xx)", "<code>res.ok === false</code> → <code>날씨를 불러오지 못했어요 (HTTP 500).</code> + 기온 직접 선택(<code>#manualTemp</code>·<code>#manualWet</code>) + 정적 기본 코스 유지", "<code>fetchWeather()</code> <code>if (!res.ok) throw</code> · <code>classifyWeatherError()</code> <code>'http'</code> · <code>weatherStateHtml('error')</code>"),
+        ("JSON 해석 오류", "<code>res.json()</code> 실패 → <code>날씨 응답을 해석하지 못했어요 (JSON 오류).</code> + 같은 폴백", "<code>fetchWeather()</code> <code>catch → 'JSON'</code> · <code>classifyWeatherError()</code> <code>'json'</code>"),
+        ("8초 타임아웃", "<code>AbortController</code>로 중단 → <code>날씨 응답이 8초를 넘어 요청을 멈췄어요.</code> + <code>[날씨 다시 시도]</code>, 정적 기본 코스 그대로", "<code>WEATHER_TIMEOUT_MS=8000</code> · <code>fetchWeather()</code> <code>setTimeout→ctrl.abort()</code> · <code>weatherStateHtml('timeout')</code>"),
+        ("스냅샷·인사이트 로드 실패", "<code>측정 데이터를 불러오지 못했어요</code> + <code>[다시 시도]</code> + 이번 주 판도 정적 목록(<code>#rankings</code>)은 그대로 — 빈 업종·카드 15장 미만·HTTP 오류·JSON 오류를 각각 다른 문구로 안내", "<code>assets/js/game.js</code> <code>init()</code> · <code>setLoading('slow'|'timeout')</code> · <code>showError()</code>"),
+        ("localStorage 차단", "시크릿 모드 등 저장소가 막혀도 오류 없이 동작(저장만 건너뜀) — 코스 보관함·즐겨찾기·북마크·스탬프 전부 try/catch", "<code>loadArchive()</code> · <code>persistArchive()</code> · <code>loadWfiFavs()</code> · <code>saveWfiFavs()</code> · <code>game.js</code> <code>storeGet()/storeSet()</code>"),
+    ]
+    body = "\n".join(
+        f'<tr><th scope="row">{a}</th><td>{b}</td><td>{c}</td></tr>' for a, b, c in rows
+    )
+    return f'''<section id="resilience" class="resilience-sec" aria-labelledby="resilienceTitle">
+    <div class="resilience-inner">
+      <p class="rankings-kicker">STABILITY · 오류 대응 코드 지도</p>
+      <h2 id="resilienceTitle">안정성 — 빈 결과 · 느린 응답 · API 오류 · 오프라인에서도 첫 화면은 그대로 <span>같은 표를 README.md 「오류 처리 코드 지도」 절에도 적었습니다</span></h2>
+      <p class="resilience-lead">모든 상태는 <b>실제 코드</b>(<code>assets/js/planner.js</code> · <code>assets/js/game.js</code>)에 있고, <b>Playwright 실측</b>으로 통과했습니다 — <code>tests/verify_playwright_v3.py</code>(상태 UI 검사) · <code>tests/verify_resilience_v34.py</code>(오프라인 route.abort · HTTP 500 · 빈 결과 <code>{{}}</code> · JSON 오류 · 4초 느림 · 8초 타임아웃 · localStorage 차단 7종 시뮬레이션, 결과 <code>verify/report_v34_resilience.json</code> · 요약 <code>docs/VERIFICATION_v34.md</code>).</p>
+      <p class="table-hint">표를 좌우로 밀면 전체 열이 보입니다 →</p>
+      <div class="table-scroll">
+      <table class="res-table">
+        <caption>측정 주 {esc(week)} 기준 — 상태별 화면 문구 · 폴백 · 코드 위치(파일 · 함수)</caption>
+        <thead><tr><th scope="col">상황</th><th scope="col">화면에 보이는 안내 · 폴백</th><th scope="col">코드 위치 (파일 · 함수) · 테스트</th></tr></thead>
+        <tbody>
+{body}
+        </tbody>
+      </table>
+      </div>
+      <p class="resilience-note">불러온 값이 비었거나 형식이 다르면 지어내지 않고 그대로 안내합니다 — 스냅샷에 업종이 없거나 카드가 15장 미만이면 <code>game.js init()</code>가 <code>측정 데이터를 불러오지 못했어요</code> 화면으로 보내고, 그때도 아래 <code>#rankings</code> 정적 판도는 그대로 읽힙니다. 날씨가 실패하면 <code>#defaultCourse</code>와 <code>#wfi</code> 정적 카드가 그대로 남습니다.</p>
+    </div>
+  </section>'''
+
+
 def default_course_html(snap: dict, ins: dict) -> str:
     """index.html 에 정적으로 박히는 「서울 기준 기본 추천 코스」 — JS 없이도 완성된 결과."""
     week = snap.get("week_start", "")
@@ -478,6 +653,7 @@ def default_course_html(snap: dict, ins: dict) -> str:
       </div>
       <p class="dc-why" id="dcWhy"><strong>왜 이 3단계인가</strong> — {why}</p>
     </div>
+    {dc_mini_html(snap, ins)}
     <ol class="course-steps dc-steps" id="dcSteps">
 {steps_html}
     </ol>
@@ -544,11 +720,23 @@ def faq_items(snap: dict, ins: dict) -> list:
     dstr = " → ".join(f"{cats[k]['name_ko']} {cats[k]['rankings'][0]['name']} {f2(cats[k]['rankings'][0]['score'])}점" for k in dkeys)
     cnt = o["counts"]
     n_moved = cnt["up"] + cnt["down"]
+    wf = wfi_stats(snap, ins)
+    cats_wf = {c["key"]: c for c in snap["categories"]}
+    ka, kb = CT.COURSE_TABLE["freeze"]["duo"]["halfday"][0], CT.COURSE_TABLE["mild"]["duo"]["halfday"][0]
+    ba, bb = cats_wf[ka]["rankings"][0], cats_wf[kb]["rankings"][0]
+    wf_avg = _signed1(wf["avg"])
     return [
         (
             "「온닮이 랭크 대전 — 날씨가 뒤집는 AI 추천 판도」는 무엇인가요?",
             "GenRank.com AI 추천 판도 지수(독주·경합·혼전 판정, 1·2위 격차, 상위 3개 점유율, 주간 변동)와 Open-Meteo 실시간 날씨를 교차해 "
             "오늘 조건(지역·날짜·일정·동행)에 맞는 실내·외 3단계 코스를 30초 만에 정하는 의사결정 엔진입니다. 설치·로그인·결제 없이 웹에서 바로 열립니다.",
+        ),
+        (
+            "「날씨-순위 판도 역전 지수(Weather-Flip Index)」는 무엇인가요?",
+            f"동행×일정 9칸에서 한파(0°C↓)와 쾌적 야외(1~27°C)로 날씨가 바뀔 때 1단계 AI 추천 1위 브랜드가 뒤집히는 칸의 비율입니다. 이번 주 "
+            f"{wf['flip']}/{wf['cells']}칸({wf['pct']:.1f}%) — {wf['out']}칸은 실내→야외 업종으로 뒤집힙니다(예: 연인·친구·반나절 {cats_wf[ka]['name_ko']} {ba['name']} {f2(ba['score'])}점 → "
+            f"{cats_wf[kb]['name_ko']} {bb['name']} {f2(bb['score'])}점). 뒤집힌 뒤 1위 격차율은 평균 {wf_avg}%p({wf['narrow']}칸 좁아짐·{wf['widen']}칸 넓어짐·{wf['same']}칸 그대로), "
+            f"비·눈과 한파의 1단계가 다른 칸은 {wf['precip_diff']}/9입니다. 첫 화면 #wfi에서 1클릭으로 모드를 바꿔 전후를 비교할 수 있고, 모든 수치는 스냅샷에서 자동 계산합니다.",
         ),
         (
             "GenRank.com 데이터는 어디에 쓰이나요?",
@@ -587,7 +775,7 @@ def faq_section_html(items: list, week: str) -> str:
     return f'''<section id="faq" class="faq-sec" aria-labelledby="faqTitle">
     <div class="faq-inner">
       <p class="rankings-kicker">FAQ · 자주 묻는 질문</p>
-      <h2 id="faqTitle">자주 묻는 질문 <span>날씨가 뒤집는 AI 추천 판도 — 이번 주 스냅샷 기준 6문 6답</span></h2>
+      <h2 id="faqTitle">자주 묻는 질문 <span>날씨가 뒤집는 AI 추천 판도 — 이번 주 스냅샷 기준 {len(items)}문 {len(items)}답</span></h2>
       <div class="faq-list">
 {rows}
       </div>
@@ -738,6 +926,7 @@ def build_root(snap: dict, ins: dict) -> str:
 {topbar("", week)}
 <nav class="subnav" aria-label="화면 이동">
   <a href="#planner" data-goto="planner" class="is-on">오늘 코스 플래너</a>
+  <a href="#wfi" data-goto="wfi">판도 역전 지수</a>
   <a href="#defaultCourse" data-goto="defaultCourse">기본 추천 코스</a>
   <a href="#weekly" data-goto="weekly">이번 주 판도</a>
   <a href="#movers" data-goto="movers">이변 TOP</a>
@@ -748,7 +937,7 @@ def build_root(snap: dict, ins: dict) -> str:
 </nav>
 
 <main id="main">
-  <!-- ① v3.2 첫 화면: 날씨가 뒤집는 AI 추천 판도 — GenRank 판도 지수 × 실시간 날씨 의사결정 엔진 -->
+  <!-- ① v3.4 첫 화면: 날씨가 뒤집는 AI 추천 판도 — 날씨-순위 판도 역전 지수(Weather-Flip Index) × 실시간 날씨 의사결정 엔진 -->
   <section id="screen-title" class="screen planner-screen" aria-labelledby="gameTitle">
     <div class="planner-hero" id="planner">
       <div class="planner-copy">
@@ -757,12 +946,9 @@ def build_root(snap: dict, ins: dict) -> str:
         <p class="planner-tagline">온닮이 랭크 대전 {VERSION} · 판도 지수 × 날씨 <span class="tag-more">의사결정 </span>엔진</p>
         <p class="target-line">비·눈 오거나 영하인 주말, <b>연인·친구와 뭘 먹고 볼지</b> — GenRank <b>판도 지수</b> × 날씨로 <b>실내·외를 뒤집어</b> 30초에 정하고 <b>단톡방에 공유</b>하는 2030의 의사결정 엔진.</p>
         {hero_signal_line}
-        <ol class="planner-steps" aria-label="30초 코스 흐름">
-          <li>지역·날짜·일정·동행 고르기</li>
-          <li>날씨 모드 × GenRank 판도 지수로 3단계 코스 받기</li>
-          <li>.ics 캘린더 · 지도 링크 · 공유 카드 PNG · 코스 문구 복사</li>
-        </ol>
-        {dc_mini_html(snap, ins)}
+      </div>
+      <div class="planner-wfi" id="plannerWfi">
+        {wfi_html(snap, ins)}
       </div>
       <div class="planner-panel" aria-label="오늘의 코스 조건">
         <div class="weather-card" id="weatherCard" data-state="static">
@@ -931,6 +1117,7 @@ def build_root(snap: dict, ins: dict) -> str:
     </div>
   </section>
 
+{resilience_section_html(snap, ins)}
 {faq_html}
 </main>
 

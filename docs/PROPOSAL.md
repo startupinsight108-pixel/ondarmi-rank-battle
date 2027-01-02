@@ -20,7 +20,7 @@ date: "2027. 1. 1"
 | 측정 주 | week_start `2026-12-27` (이전 주 `2026-12-20`) · 방법론 `7.3` |
 | 수집 시각 | 2026-12-31 15:03 (KST) · API 호출 22건 |
 | 카테고리 | 20개 (전체 657개 중 선정) · 카테고리당 상위 15개 = **브랜드 카드 300장** |
-| 게임 모드 | 🗺 **날씨가 뒤집는 AI 추천 판도 — GenRank 판도 지수 × 실시간 날씨 의사결정 엔진**(v3.3 메인 — 판도 역전 × 날씨 민감도 시그널 보드 · 정적 기본 코스 첫 HTML 내장 · FAQ) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
+| 게임 모드 | 🗺 **날씨가 뒤집는 AI 추천 판도 — 날씨-순위 판도 역전 지수(Weather-Flip Index) × 실시간 날씨 의사결정 엔진**(v3.4 메인 — 첫 화면 WFI 시뮬레이터 · 오류 대응 코드 지도 · 판도 역전 × 날씨 민감도 시그널 보드 · 정적 기본 코스 첫 HTML 내장 · FAQ 7문) / ⚔ 5라운드 대장전 / 🧩 도전! 카테고리 선택전 |
 | 외부 데이터 | **Open-Meteo** 실시간 날씨(무료 · API 키 없음) — 날씨 모드 4종 × 일정 3 × 동행 3 = 36칸 코스 규칙표 |
 | 기술 | 정적 HTML·CSS·JavaScript, Python 빌드 스크립트, GitHub Actions, GitHub Pages |
 | 라이브 주소 | https://startupinsight108-pixel.github.io/ondarmi-rank-battle/ |
@@ -107,6 +107,19 @@ v3.2(46.4 → 재심사 대기)에서 **상위 3개 항목(검색 노출 9.5 · 
 
 **v3.3 Playwright 검증**: `python3 tests/verify_playwright_v3.py` — **226개 검사 · 실패 0** (JS 꺼짐 정적 검증 포함 · 콘솔 error 0 · pageerror 0 · 4xx/5xx 0). 스크린샷 `verify/v33_static_nojs_1280.png` · `verify/v33_home_1280.png` · `verify/v33_insights_1280.png` · `verify/v33_home_mobile_390.png`.
 
+# 1-6. v3.4 변경점 — v3.3 심사평 49.4/80의 "코드 증거 없음" 감점 4축 정면 보완
+
+v3.3 심사(49.4/80)에서 AI 심사위원 6명이 **"코드 증거 없음/부족"**으로 감점한 4개 항목을 실제 코드·UI·문서·테스트로 증명했습니다. 새 API 호출 0회(총 22회 그대로) — 이미 받은 스냅샷(측정 주 2026-12-27 · 방법론 v7.3)만으로 계산한 파생 지표입니다.
+
+| # | 심사 항목 | v3.3 감점 원인 | v3.4 보완 | 확인 위치 |
+| --- | --- | --- | --- | --- |
+| 1 | **GenRank.com 연결 (7.9)** | "첫 화면에서 자료별 원문으로 가는 링크가 확인되지 않았습니다" · "템플릿 설명만 있고 실제 작업은 확인되지 않음" | ① 첫 화면(정적 HTML)의 **WFI 전후 비교 카드 2장**에 실제 GenRank.com 원문 링크 + **원문 주소 문자열까지 화면 표시**(`GenRank.com 원문 · www.genrank.com/ko-kr/e/컴포즈커피 ↗`) — 기본 코스 3단계·시그널 보드·매트릭스·FAQ도 전부 원문 링크 보유 ② **`scripts/check_snapshot.py`** — API 키 없이 동작하는 실제 스냅샷 검증 스크립트(업종 20·카드 300·rank 1~15 연속·모든 URL이 `https://www.genrank.com/ko-kr/…` 원문 형식·비밀 패턴 0건). 데이터 갱신은 수동 절차(`fetch_genrank.py` → `check_snapshot.py` → `build_pages.py`)로 README에 명시 | `build_pages.py` `wfi_card_html()` · `scripts/check_snapshot.py` · README "데이터 갱신(수동)" |
+| 2 | **안정성 (8.0)** | "빈 결과·느린 응답·API 오류 안내는 README 설명에만 있고 실제 코드는 증거에 없음" | ① **오류 분류기 `classifyWeatherError()`** — 빈 결과(`날씨 데이터가 비어 있어요(빈 결과).`)·오프라인(`오프라인 상태예요. …` + `online` 이벤트 자동 재시도)·HTTP(`날씨를 불러오지 못했어요 (HTTP 500).`)·JSON·타임아웃을 각각 다른 문구로 ② 정적 **`#resilience` 오류 대응 코드 지도**(상태별 화면 문구·폴백·파일·함수 표, README와 동일) ③ **`tests/verify_resilience_v34.py`** — 오프라인(route.abort·context offline)·HTTP 500·빈 결과(`{}`)·JSON 오류·4초 느림·8초 타임아웃·localStorage 차단 시뮬레이션 실측 | `planner.js` `classifyWeatherError()` `weatherStateHtml()` · `build_pages.py` `resilience_section_html()` · `tests/verify_resilience_v34.py` · `docs/VERIFICATION_v34.md` |
+| 3 | **독창성 (1.0) · 데이터의 새 쓰임 (5.5) · 사용자와 문제 (5.3)** | "주말 코스 계획 형식이 다른 참가작과 겹침" · "새로운 사실로 보기 어려움" · "바로 쓰고 재방문할 이유가 보이지 않음" | 첫 화면 상단에 **「날씨-순위 판도 역전 지수 (Weather-Flip Index)」 시뮬레이터** 전면 승격 — 이 스냅샷에서만 나오는 사실을 근거 수치로 제시: **9칸 중 8칸(88.9%)에서 1단계 AI 추천 1위 브랜드가 뒤집히고, 실내→야외 7칸, 뒤집힌 뒤 1위 격차율 평균 −11.5%p(7칸 좁아짐·1칸 넓어짐·1칸 그대로), 비·눈↔한파 1단계가 다른 칸 3/9**. 대표 칸(연인·친구 × 반나절) = 카페 및 베이커리 컴포즈커피 196.17점(13.4% 경합) → 식물 및 가드닝 산세베리아 165.23점(10.5% 경합) 전후 비교. **클릭 1번 흐름**: `[비·눈][무더위][쾌적 야외]` 모드 전환 → 즉시 1위 변동·근거 수치 확인 → **공유 카드 PNG(1080×1080) / 캘린더 .ics / ☆ 즐겨찾기(localStorage 최대 8개 복원)** · 일정·동행 칩 변경 시 WFI 비교도 함께 갱신 · FAQ에 WFI 정의 1문 추가(7문 7답) | `build_pages.py` `wfi_stats()` `wfi_html()` · `planner.js` `wfiStats()` `renderWfi()` `drawWfiCard()` `wfiDownloadIcs()` `toggleWfiFav()` |
+| 4 | **디자인과 만듦새 (5.0)** | "휴대전화 화면과 반응형 꾸밈 코드를 직접 확인할 증거가 없습니다" | **실제 모바일(390×844)·데스크톱(1280×720) 스크린샷을 `docs/screenshots/v34_*.jpg`로 커밋**하고 README에 임베드 — 모바일 첫 화면에 h1·타깃·시그널·날씨·칩·버튼이 스크롤 0 뷰포트 안이고 그 아래 WFI가 바로 이어지는 것을 심사위원이 직접 확인. 반응형 CSS: WFI는 980px 이하 1열(패널 아래)·720px 이하 세로 스택, 모드 버튼 44px | `docs/screenshots/v34_home_mobile_390.jpg` · `v34_home_1280.jpg` · `v34_wfi_1280.jpg` · `game.css` `.wfi` · `@media` |
+
+**v3.4 검증**: `python3 tests/verify_playwright_v3.py`(회귀 전체) + `python3 tests/verify_resilience_v34.py`(오류 7종 시뮬레이션) — 실패 0 · 콘솔 error 0 · 가로 스크롤 0 · `scripts/check_snapshot.py` 스냅샷 무결. 상세 실측값은 `docs/VERIFICATION_v34.md`.
+
 # 2. 공모전과 심사 기준
 
 - **트랙**: 개발 트랙 — GenRank.com API를 쓴 앱, 웹 서비스, 게임, 봇. 형식과 기술 자유, AI 코딩 도구 사용 가능.
@@ -146,7 +159,7 @@ v3.2(46.4 → 재심사 대기)에서 **상위 3개 항목(검색 노출 9.5 · 
 
 - **원본 응답에서 확인한 메타**: `api_version: v2`, `methodology_version: 7.3`, `week_start: 2026-12-27`, `previous_week: 2026-12-20`, 각 랭킹 항목은 `id · slug · name · rank · score · previous_rank`. 점수(`score`)는 응답 원값(소수 넷째 자리까지)을 그대로 저장합니다.
 - **저장**: `data/genrank_snapshot.json` (약 73 KB). 필드: `source`, `endpoints_used`, `api_call_count`, `fetched_at`, `week_start`, `previous_week`, `methodology_version`, `categories[{key, name_ko, name_en, level, total, questions, url, rankings[{id, slug, name, rank, score, previous_rank, url}]}]`.
-- **갱신**: 매주 월요일 09:00 KST GitHub Actions(`.github/workflows/refresh-genrank.yml`, 템플릿 `docs/github-workflows/refresh-genrank.yml`)가 `secrets.GENRANK_API_KEY`로 다시 수집 → 정적 페이지 재빌드 → 커밋. 새 측정 주가 나오면 측정 주 배지와 모든 카드가 함께 갱신됩니다.
+- **갱신(수동 절차)**: `GENRANK_API_KEY=… python3 scripts/fetch_genrank.py`(환경 변수로만) → `python3 scripts/check_snapshot.py`(무결 검증 — API 키 없이 동작) → `python3 scripts/build_pages.py` → 커밋·푸시. 새 측정 주가 나오면 측정 주 배지와 모든 카드가 함께 갱신됩니다. 주간 자동화용 워크플로 템플릿은 `docs/github-workflows/refresh-genrank.yml`에 참고용으로 두었습니다.
 
 ## 3.2 게임에 넣은 카테고리 20개 (실제 응답, 측정 주 2026-12-27)
 
@@ -277,7 +290,7 @@ v3.2(46.4 → 재심사 대기)에서 **상위 3개 항목(검색 노출 9.5 · 
 - 빌드: `python3 scripts/build_pages.py`가 `data/genrank_snapshot.json`을 읽어 `index.html`, `cat/*/index.html`, `brand/*/index.html`, `sitemap.xml`, `robots.txt`, `_headers`를 생성합니다. **JS 없이도 카테고리·브랜드·점수가 첫 HTML에 들어 있습니다.**
 - 배포: GitHub Pages(저장소 `main` 브랜치 루트를 그대로 정적 서빙) → https://startupinsight108-pixel.github.io/ondarmi-rank-battle/. `robots.txt`, `sitemap.xml`, `index.html`, `cat/*/index.html`, `data/`, `assets/`가 저장소 루트에 있습니다.
 - 소스: https://github.com/startupinsight108-pixel/ondarmi-rank-battle (공개, MIT — 캐릭터 자산 제외 명시).
-- 갱신: `.github/workflows/refresh-genrank.yml` — 매주 월요일 09:00 KST(00:00 UTC) 자동 실행 + 수동 실행 버튼. 워크플로 템플릿은 `docs/github-workflows/refresh-genrank.yml`에 두고 GitHub 웹 UI로 `.github/workflows/`에 추가합니다.
+- 갱신: 수동 절차 — `scripts/fetch_genrank.py`(API 키는 환경 변수로만) → `scripts/check_snapshot.py` 무결 검증 → `scripts/build_pages.py` 재빌드 → 커밋·푸시. 주간 자동화용 워크플로 템플릿은 `docs/github-workflows/refresh-genrank.yml`에 참고용으로 둠.
 
 # 7. 일정
 

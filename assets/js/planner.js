@@ -1,7 +1,14 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v3.3 · planner.js — 「날씨가 뒤집는 AI 추천 판도」
+   온닮이 랭크 대전 v3.4 · planner.js — 「날씨가 뒤집는 AI 추천 판도」
    - GenRank 판도 지수(1·2위 격차·독주/경합/혼전 판정·상위 3개 점유율·주간 변동) × Open-Meteo 실시간 날씨
      → 실내·실외 선택을 뒤집는 3단계 코스 의사결정 엔진
+   - v3.4: 첫 화면 「날씨-순위 판도 역전 지수 (Weather-Flip Index)」 시뮬레이터 (#wfi)
+     · wfiStats() — 동행×일정 9칸에서 한파 ↔ 쾌적 야외 전환 시 1단계 AI 추천 1위가 뒤집히는 칸(8/9)과
+       격차율 변화(평균 −11.5%p)를 실스냅샷으로 계산
+     · renderWfi() — 1클릭 모드 전환([한파][비·눈][무더위][쾌적 야외]) → 전후 카드·근거 수치 즉시 갱신
+     · wfiShareCard()/wfiDownloadIcs()/toggleWfiFav() — 공유 카드 PNG · 캘린더 .ics · 즐겨찾기(localStorage)
+   - v3.4 안정성: classifyWeatherError() 가 빈 결과(empty) · 오프라인 · HTTP · JSON · 타임아웃을
+     각각 다른 안내 문구로 분류하고, 모두 정적 기본 코스(#defaultCourse)·WFI(#wfi) 유지 + 기온 직접 선택으로 폴백
    - v3.2: index.html 에 정적으로 박힌 「서울 기준 기본 추천 코스」(#defaultCourse)를
      실시간 날씨·선택 조건(지역·날짜·일정·동행)으로 다시 계산해 부드럽게 갱신한다.
      날씨를 못 불러오면(실패·타임아웃) 정적 기본 코스를 그대로 유지한다.
@@ -30,7 +37,7 @@
   if (!rb) return;
 
   const SITE = rb.site;
-  const VERSION = 'v3.3';
+  const VERSION = 'v3.4';
   const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
   const WEATHER_TIMEOUT_MS = 8000;
   const WEATHER_SLOW_MS = 4000;
@@ -222,6 +229,11 @@
     comp: 'duo',
     weather: null, // Open-Meteo 성공 결과
     manual: { temp: 5, wet: false },
+    // v3.4 — WFI 시뮬레이터 · 오류 분류 · 즐겨찾기
+    wfiMode: null,          // 사용자가 1클릭으로 고른 대상 날씨 모드 (null = 기본: 쾌적 야외 비교)
+    wfiFavs: [],            // localStorage 즐겨찾기 시나리오 [{mode, comp, slot, ts}]
+    weatherErrorKind: '',   // '' | timeout | empty | offline | http | json | network
+    weatherErrorDetail: '', // 예: 'HTTP 500'
     weatherStatus: 'loading', // loading | slow | timeout | error | manual | ready
     weatherSeq: 0,
     geoPending: false,
@@ -231,6 +243,11 @@
     archive: [],
     prefs: {},
     _wxShown: null,
+    // v3.4 — WFI 시뮬레이터 · 오류 분류 · 즐겨찾기
+    wfiMode: null,          // 사용자가 1클릭으로 고른 대상 날씨 모드 (null = 기본: 기준 날씨의 반대)
+    wfiFavs: [],            // localStorage 즐겨찾기 시나리오 [{mode, comp, slot, ts}]
+    weatherErrorKind: '',   // '' | timeout | empty | offline | http | json | network
+    weatherErrorDetail: '', // 예: 'HTTP 500'
   };
 
   // --------------------------------------------------------------------------
@@ -412,6 +429,10 @@
     const M = MODES[v.mode];
     const slotName = slotOf(slotId).name;
     const compName = compOf(compId).name;
+    if (v.wfi) {
+      const B = MODES[v.baseMode || 'freeze'] || MODES.freeze;
+      return `판도 역전 시뮬레이터 — ${B.name} 기준 칸에서 ${M.name} 모드로 바꿀 때의 ${compName} ${slotName} 3단계(가정). ${M.note}`;
+    }
     if (v.manual) {
       return `직접 고른 ${v.temp}°C${v.mode === 'precip' ? ' · 비·눈' : ''} 기준으로 ${M.note} ${compName} ${slotName} 3단계를 골랐어요.`;
     }
@@ -426,6 +447,10 @@
   function weatherSummary(c) {
     const w = c.w;
     const M = MODES[c.mode];
+    if (w.wfi) {
+      const B = MODES[w.baseMode || 'freeze'] || MODES.freeze;
+      return `${M.name} 모드 가정 (판도 역전 시뮬레이터: ${B.name} → ${M.name})`;
+    }
     if (w.manual) return `${M.name} 모드 · 직접 고른 ${w.temp}°C${c.mode === 'precip' ? ' · 비·눈' : ''}`;
     if (w.isToday) {
       return `${M.name} 모드 · 지금 ${w.curTemp}°C · ${WMO[w.curCode] || w.cond} · 강수확률 ${w.pop}% (일\u00a0최대)${
@@ -457,6 +482,413 @@
   const DC_DATE_NAME = { today: '오늘', tomorrow: '내일', weekend: '주말' };
   let DC_STATIC = null;
   let _dcKey = '';
+
+  // --------------------------------------------------------------------------
+  // v3.4 날씨-순위 판도 역전 지수 (Weather-Flip Index) — 스냅샷 실수치만으로 계산
+  // build_pages.py wfi_stats() · wfi_html() 과 같은 계산·같은 문구를 JS에서도 다시 그린다.
+  // --------------------------------------------------------------------------
+  function wfiStats() {
+    const st = rb.getState();
+    const ins = st.ins || { categories: [] };
+    const rcBy = new Map((ins.categories || []).map((c) => [c.key, c]));
+    const comps = ['solo', 'duo', 'family'];
+    const slots = ['evening', 'halfday', 'fullday'];
+    let flip = 0, out = 0, cells = 0, narrow = 0, widen = 0, same = 0, dsum = 0;
+    comps.forEach((cp) => {
+      slots.forEach((sl) => {
+        const a = COURSE_TABLE.freeze[cp][sl][0];
+        const b = COURSE_TABLE.mild[cp][sl][0];
+        cells += 1;
+        if (a !== b) flip += 1;
+        if (DC_OUTDOOR.has(b)) out += 1;
+        const ra = rcBy.get(a);
+        const rb2 = rcBy.get(b);
+        const d = Number(rb2.gap12_pct) - Number(ra.gap12_pct);
+        dsum += d;
+        if (d < -0.05) narrow += 1;
+        else if (d > 0.05) widen += 1;
+        else same += 1;
+      });
+    });
+    const precipDiff = comps.reduce(
+      (n, cp) => n + slots.filter((sl) => COURSE_TABLE.freeze[cp][sl][0] !== COURSE_TABLE.precip[cp][sl][0]).length,
+      0
+    );
+    return { cells, flip, out, pct: (flip / cells) * 100, avg: Math.round((dsum / cells) * 10) / 10, narrow, widen, same, precipDiff };
+  }
+
+  function signed1(n) {
+    const a = Math.abs(Number(n)).toFixed(1);
+    return Number(n) > 0 ? '+' + a : Number(n) < 0 ? '−' + a : '±' + a;
+  }
+
+  const WFI_RANGE = { freeze: '0°C↓', precip: '비·눈', heat: '28°C↑', mild: '1~27°C' };
+
+  // 원문 주소를 화면에 보여줄 때만 한글 슬러그로 디코드(링크 href는 원본 URL 그대로)
+  function originPath(url) {
+    const raw = String(url || '').replace(/^https?:\/\//, '');
+    try {
+      return raw.split('/').map((seg) => { try { return decodeURIComponent(seg); } catch (e) { return seg; } }).join('/');
+    } catch (e) {
+      return raw;
+    }
+  }
+
+  function wfiCardHtml(kind, key) {
+    const c = catOf(key);
+    const rc = rb.getIns(key) || {};
+    const b = c.rankings[0];
+    const t2 = c.rankings[1] || null;
+    const M = kind === 'before' ? MODES.freeze : MODES[S.wfiMode || 'mild'];
+    const meta =
+      t2 && rc.gap12 != null
+        ? `2위 ${esc(t2.name)} ${rb.f2(t2.score)}점과 ${rb.f2(rc.gap12)}점(${Number(rc.gap12_pct).toFixed(1)}%) 차`
+        : '';
+    return `<div class="wfi-card wfi-${kind}" id="wfi${kind === 'before' ? 'Before' : 'After'}" data-cat="${esc(key)}" data-brand-id="${esc(b.id)}" data-regime="${esc(rc.regime || '')}" data-gap-pct="${Number(rc.gap12_pct || 0).toFixed(1)}">
+        <p class="wfi-ck"><span class="wc-mode ${M.cls}">${esc(M.name)}</span> ${kind === 'before' ? '기준 · 0°C↓ 실내' : '바뀌면 · ' + esc(WFI_RANGE[S.wfiMode || 'mild'])}</p>
+        <p class="wfi-cat"><a href="cat/${esc(key)}/index.html">${esc(c.name_ko)}</a> <span class="regime-badge ${esc(rc.regime_code || 'contest')}">${esc(rc.regime || '')}</span></p>
+        <p class="wfi-brand"><span class="wfi-rank">AI 추천 1위</span><b>${esc(b.name)}</b><span class="wfi-sc">${rb.f2(b.score)}점</span></p>
+        <p class="wfi-meta">${meta}</p>
+        <p class="wfi-links"><a class="wfi-origin" data-origin="genrank" href="${esc(b.url)}" target="_blank" rel="noopener">GenRank.com 원문 · ${esc(originPath(b.url))} ↗</a><a class="wfi-origin wfi-origin-cat" data-origin="genrank" href="${esc(c.url)}" target="_blank" rel="noopener">업종 원문 · ${esc(originPath(c.url))} ↗</a></p>
+      </div>`;
+  }
+
+  function wfiVerdictHtml(ka, kb, flipped) {
+    const compName = compOf(S.comp).name;
+    const slotName = slotOf(S.slot).name;
+    const ra = rb.getIns(ka) || {};
+    const rb2 = rb.getIns(kb) || {};
+    const ba = catOf(ka).rankings[0];
+    const bb = catOf(kb).rankings[0];
+    const dgap = Number(rb2.gap12_pct) - Number(ra.gap12_pct);
+    if (flipped) {
+      const outdoor = DC_OUTDOOR.has(kb);
+      const tag = outdoor ? '실내 → 야외' : '같은 실내';
+      return `<b class="wf-flip">뒤집힘 ▲</b> ${compName} × ${slotName}: 1위 <b>${esc(ba.name)} ${rb.f2(ba.score)}점</b>(${esc(catOf(ka).name_ko)}) → <b>${esc(bb.name)} ${rb.f2(bb.score)}점</b>(${esc(catOf(kb).name_ko)}) · ${tag} · 1위 격차율 ${Number(ra.gap12_pct).toFixed(1)}% → ${Number(rb2.gap12_pct).toFixed(1)}% (${signed1(dgap)}%p)`;
+    }
+    return `<b class="wf-same">그대로</b> ${compName} × ${slotName}: ${esc(MODES[S.wfiMode || 'mild'].name)} 모드에서도 1단계는 ${esc(catOf(ka).name_ko)} ${esc(ba.name)} ${rb.f2(ba.score)}점 — 이 칸의 1위는 뒤집히지 않습니다.`;
+  }
+
+  function renderWfi() {
+    const root = $('#wfi');
+    if (!root || !S.ready) return;
+    const st = wfiStats();
+    const target = S.wfiMode || 'mild';
+    const ka = COURSE_TABLE.freeze[S.comp][S.slot][0];
+    const kb = COURSE_TABLE[target][S.comp][S.slot][0];
+    const flipped = ka !== kb;
+    const scoreEl = $('#wfiScore');
+    const pctEl = $('#wfiPct');
+    const defEl = $('#wfiDef');
+    const pairEl = $('#wfiPair');
+    const verdictEl = $('#wfiVerdict');
+    if (scoreEl) scoreEl.textContent = `${st.flip}/${st.cells}`;
+    if (pctEl) pctEl.textContent = `${st.pct.toFixed(1)}%`;
+    if (defEl) {
+      defEl.innerHTML = `동행×일정 9칸에서 <b>한파</b> ↔ <b>${esc(MODES[target].name)}</b>로 바꿀 때 <b>1단계 AI 추천 1위 브랜드가 뒤집히는 칸</b>. 실내→야외 ${st.out}칸 · 뒤집힌 뒤 1위 격차율 평균 <b>${signed1(st.avg)}%p</b>(${st.narrow}칸 좁아짐 · ${st.widen}칸 넓어짐 · ${st.same}칸 그대로) · 비·눈↔한파 1단계가 다른 칸 ${st.precipDiff}/9.`;
+    }
+    if (pairEl) {
+      pairEl.innerHTML = `${wfiCardHtml('before', ka)}<div class="wfi-arrow" aria-hidden="true">→</div>${wfiCardHtml('after', kb)}`;
+    }
+    if (verdictEl) verdictEl.innerHTML = wfiVerdictHtml(ka, kb, flipped);
+    $$('#wfiModes .wfi-mode').forEach((b) => {
+      const on = b.dataset.wfiMode === target;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    root.dataset.target = target;
+    root.dataset.comp = S.comp;
+    root.dataset.slot = S.slot;
+    currentWfi = { mode: target, comp: S.comp, slot: S.slot, ka, kb, flipped, stats: st };
+    renderWfiFavs();
+  }
+
+  function renderWfiFavs() {
+    const ul = $('#wfiFavs');
+    if (!ul) return;
+    if (!S.wfiFavs.length) {
+      ul.innerHTML = '<li class="wfi-fav-empty">즐겨찾기한 시나리오가 여기에 쌓입니다 — ☆ 즐겨찾기를 누르면 이 브라우저(localStorage)에 저장되고 다음에 열 때 그대로 복원됩니다.</li>';
+      return;
+    }
+    ul.innerHTML = S.wfiFavs.map((f) => {
+      const kb = COURSE_TABLE[f.mode][f.comp][f.slot][0];
+      const b = catOf(kb) ? catOf(kb).rankings[0] : null;
+      const name = b ? `${catOf(kb).name_ko} ${b.name}` : '업종';
+      return `<li><button type="button" class="wfi-fav-chip" data-act="wfi-fav-open" data-fav-id="${esc(f.id)}" title="이 시나리오를 다시 보기">${esc(MODES[f.mode].name)} × ${esc(compOf(f.comp).name)} × ${esc(slotOf(f.slot).name)} → ${esc(name)}</button></li>`;
+    }).join('') + '<li><button type="button" class="wfi-fav-chip wfi-fav-clear" data-act="wfi-fav-clear">비우기</button></li>';
+  }
+
+  function toggleWfiFav() {
+    if (!currentWfi) return;
+    const id = `${currentWfi.mode}|${currentWfi.comp}|${currentWfi.slot}`;
+    const idx = S.wfiFavs.findIndex((f) => f.id === id);
+    if (idx >= 0) {
+      S.wfiFavs.splice(idx, 1);
+      rb.toast('즐겨찾기에서 뺐어요');
+    } else {
+      S.wfiFavs.unshift({ id, mode: currentWfi.mode, comp: currentWfi.comp, slot: currentWfi.slot, ts: Date.now() });
+      S.wfiFavs = S.wfiFavs.slice(0, 8);
+      rb.toast('이 시나리오를 즐겨찾기에 넣었어요 — 다음에 열어도 이 비교가 그대로입니다');
+    }
+    saveWfiFavs();
+    renderWfiFavs();
+    const btn = $('#wfiFav');
+    if (btn) {
+      const on = S.wfiFavs.some((f) => f.id === id);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.textContent = on ? '★ 즐겨찾기' : '☆ 즐겨찾기';
+    }
+  }
+
+  function openWfiFav(id) {
+    const f = S.wfiFavs.find((x) => x.id === id);
+    if (!f) return;
+    if (!COMPS.some((c) => c.id === f.comp) || !SLOTS.some((s) => s.id === f.slot)) return;
+    S.comp = f.comp;
+    S.slot = f.slot;
+    S.wfiMode = f.mode;
+    savePrefs();
+    renderCompChips();
+    renderSlotChips();
+    renderWfi();
+    renderWeatherCard();
+    gotoSection('wfi');
+    rb.toast('즐겨찾기한 시나리오를 다시 열었어요');
+  }
+
+  function wfiShareText() {
+    if (!currentWfi) return '';
+    const st = wfiStats();
+    const w = rb.getState().week || '';
+    const ra = rb.getIns(currentWfi.ka) || {};
+    const rb2 = rb.getIns(currentWfi.kb) || {};
+    const ba = catOf(currentWfi.ka).rankings[0];
+    const bb = catOf(currentWfi.kb).rankings[0];
+    const lines = [
+      `[날씨-순위 판도 역전 지수 (Weather-Flip Index) ${st.flip}/${st.cells}칸]`,
+      `날씨가 한파 → ${MODES[currentWfi.mode].name}로 바뀌면, ${compOf(currentWfi.comp).name} × ${slotOf(currentWfi.slot).name} 칸의 1단계 AI 추천 1위가`,
+      `${catOf(currentWfi.ka).name_ko} ${ba.name} ${rb.f2(ba.score)}점 → ${catOf(currentWfi.kb).name_ko} ${bb.name} ${rb.f2(bb.score)}점${currentWfi.flipped ? '으로 뒤집힙니다' : '으로 그대로입니다'}`,
+      `(1위 격차율 ${Number(ra.gap12_pct).toFixed(1)}% → ${Number(rb2.gap12_pct).toFixed(1)}%)`,
+      `전체: 한파↔쾌적 야외에서 1위가 뒤집히는 칸 ${st.flip}/${st.cells}(${st.pct.toFixed(1)}%) · 실내→야외 ${st.out}칸 · 격차율 평균 ${signed1(st.avg)}%p`,
+      `출처: GenRank.com · 측정 주 ${w} · 원문: ${catOf(currentWfi.ka).rankings[0].url} · ${catOf(currentWfi.kb).rankings[0].url}`,
+      `온닮이 랭크 대전 ${VERSION} · ${SITE}/`,
+    ];
+    return lines.join('\n');
+  }
+
+  function wfiShareCard() {
+    if (!currentWfi) {
+      rb.toast('먼저 날씨 모드를 골라 주세요');
+      return;
+    }
+    const dataUrl = drawWfiCard(currentWfi);
+    if (!dataUrl) {
+      rb.toast('공유 카드를 만들지 못했어요. 다시 시도해 주세요');
+      return;
+    }
+    downloadBlob(`ondarmi-wfi-${currentWfi.mode}-${currentWfi.comp}-${currentWfi.slot}.png`, dataUrlToBlob(dataUrl));
+    rb.toast('날씨-순위 판도 역전 공유 카드(1080×1080 PNG)를 내려받았어요');
+  }
+
+  function wfiDownloadIcs() {
+    if (!currentWfi) {
+      rb.toast('먼저 날씨 모드를 골라 주세요');
+      return;
+    }
+    const slot = slotOf(currentWfi.slot);
+    const week = rb.getState().week || '';
+    const ra = rb.getIns(currentWfi.ka) || {};
+    const rb2 = rb.getIns(currentWfi.kb) || {};
+    const ba = catOf(currentWfi.ka).rankings[0];
+    const bb = catOf(currentWfi.kb).rankings[0];
+    const today = kstToday();
+    const [y, m, d] = today.split('-').map(Number);
+    const startUtc = new Date(Date.UTC(y, m - 1, d, slot.startH, slot.startM, 0) - 9 * 3600 * 1000);
+    const endUtc = new Date(startUtc.getTime() + slot.hours * 3600 * 1000);
+    const desc = [
+      `날씨-순위 판도 역전 지수 (Weather-Flip Index) — ${MODES[currentWfi.mode].name} 시나리오`,
+      `${compOf(currentWfi.comp).name} × ${slotOf(currentWfi.slot).name} 칸의 1단계 비교`,
+      `한파: ${catOf(currentWfi.ka).name_ko} ${ba.name} ${rb.f2(ba.score)}점 (1위 격차율 ${Number(ra.gap12_pct).toFixed(1)}%)`,
+      `${MODES[currentWfi.mode].name}: ${catOf(currentWfi.kb).name_ko} ${bb.name} ${rb.f2(bb.score)}점 (1위 격차율 ${Number(rb2.gap12_pct).toFixed(1)}%)`,
+      `전체 ${currentWfi.stats.flip}/${currentWfi.stats.cells}칸 뒤집힘 · 실내→야외 ${currentWfi.stats.out}칸`,
+      `출처: GenRank.com · 측정 주 ${week} · ${SITE}/`,
+    ].join('\n');
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      `PRODID:-//ondarmi-rank-battle//${VERSION} WFI//KO`,
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:ondarmi-wfi-${icsDateTimeUTC(new Date())}-${currentWfi.mode}@startupinsight108-pixel.github.io`,
+      `DTSTAMP:${icsDateTimeUTC(new Date())}`,
+      `DTSTART:${icsDateTimeUTC(startUtc)}`,
+      `DTEND:${icsDateTimeUTC(endUtc)}`,
+      `SUMMARY:${icsEscape(`판도 역전 ${MODES[currentWfi.mode].name} 시나리오 · ${slotOf(currentWfi.slot).name} 코스 (${ba.name} → ${bb.name})`)}`,
+      `LOCATION:${icsEscape('웹 시뮬레이터 · ' + SITE)}`,
+      `DESCRIPTION:${icsEscape(desc)}`,
+      `URL:${SITE}/`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ];
+    const text = lines.map(icsFold).join('\r\n') + '\r\n';
+    downloadBlob(`ondarmi-wfi-${currentWfi.mode}.ics`, new Blob([text], { type: 'text/calendar;charset=utf-8' }));
+    rb.toast('WFI 시나리오 .ics 캘린더 파일을 내려받았어요');
+  }
+
+  function drawWfiCard(w) {
+    const cv = $('#wfiCard');
+    if (!cv || !cv.getContext) return '';
+    const ctx = cv.getContext('2d');
+    const W = 1080;
+    const H = 1080;
+    const INK = '#1c1813';
+    const HANJI = '#f6efe2';
+    const GOLD = '#c99c4e';
+    const CRIMSON = '#a63429';
+    const MUTED = '#6a583c';
+    const SERIF = '"Noto Serif CJK KR", "Noto Serif KR", "Nanum Myeongjo", Batang, serif';
+    const SANS = '"Noto Sans CJK KR", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+    const st = wfiStats();
+    const ra = rb.getIns(w.ka) || {};
+    const rb2 = rb.getIns(w.kb) || {};
+    const ca = catOf(w.ka);
+    const cb = catOf(w.kb);
+    const ba = ca.rankings[0];
+    const bb = cb.rankings[0];
+    ctx.clearRect(0, 0, W, H);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#f9f3e7');
+    g.addColorStop(1, '#eee2c9');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(106, 88, 60, 0.055)';
+    ctx.lineWidth = 1;
+    for (let yy = 12; yy < H; yy += 12) {
+      ctx.beginPath();
+      ctx.moveTo(0, yy);
+      ctx.lineTo(W, yy);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 5;
+    ctx.strokeRect(30, 30, W - 60, H - 60);
+    ctx.strokeStyle = 'rgba(166, 52, 41, .55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(46, 46, W - 92, H - 92);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = MUTED;
+    ctx.font = `600 26px ${SANS}`;
+    ctx.fillText(`온닮이 랭크 대전 ${VERSION} · 날씨가 뒤집는 AI 추천 판도`, 88, 88);
+    ctx.fillStyle = INK;
+    ctx.font = `900 58px ${SERIF}`;
+    ctx.fillText('날씨-순위 판도 역전 지수', 88, 140);
+    ctx.fillStyle = CRIMSON;
+    ctx.font = `800 40px ${SANS}`;
+    ctx.fillText(`${st.flip}/${st.cells}칸 뒤집힘 (${st.pct.toFixed(1)}%)`, 88, 224);
+    ctx.fillStyle = MUTED;
+    ctx.font = `600 25px ${SANS}`;
+    ctx.fillText(`한파 ↔ ${MODES[w.mode].name} · 실내→야외 ${st.out}칸 · 격차율 평균 ${signed1(st.avg)}%p`, 88, 282);
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(88, 330);
+    ctx.lineTo(W - 88, 330);
+    ctx.stroke();
+    ctx.fillStyle = MUTED;
+    ctx.font = `700 30px ${SANS}`;
+    ctx.fillText(`${compOf(w.comp).name} × ${slotOf(w.slot).name} 칸 — 1단계 AI 추천 1위 비교`, 88, 356);
+    const rows = [
+      { M: MODES.freeze, cat: ca, b: ba, rc: ra },
+      { M: MODES[w.mode], cat: cb, b: bb, rc: rb2 },
+    ];
+    rows.forEach((r, i) => {
+      const y = 420 + i * 190;
+      ctx.fillStyle = 'rgba(201, 156, 78, .16)';
+      roundRectPath(ctx, 88, y, W - 176, 168, 12);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(201, 156, 78, .6)';
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, 88, y, W - 176, 168, 12);
+      ctx.stroke();
+      ctx.fillStyle = CRIMSON;
+      roundRectPath(ctx, 110, y + 24, 210, 52, 8);
+      ctx.fill();
+      ctx.fillStyle = HANJI;
+      ctx.font = `800 27px ${SANS}`;
+      ctx.fillText(r.M.name, 124, y + 36);
+      ctx.fillStyle = MUTED;
+      ctx.font = `600 25px ${SANS}`;
+      ctx.fillText(r.cat.name_ko, 110, y + 92);
+      fitFont(ctx, r.b.name, 480, 46, 900, SERIF);
+      ctx.fillStyle = INK;
+      ctx.fillText(r.b.name, 110, y + 118);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = CRIMSON;
+      ctx.font = `800 30px ${SANS}`;
+      ctx.fillText(`AI 추천 ${r.b.rank}위`, W - 116, y + 52);
+      ctx.fillStyle = INK;
+      ctx.font = `800 40px ${SANS}`;
+      ctx.fillText(`${rb.f2(r.b.score)}점`, W - 116, y + 96);
+      ctx.fillStyle = MUTED;
+      ctx.font = `600 23px ${SANS}`;
+      ctx.fillText(`1위 격차율 ${Number(r.rc.gap12_pct).toFixed(1)}%`, W - 116, y + 140);
+      ctx.textAlign = 'left';
+    });
+    ctx.fillStyle = INK;
+    ctx.font = `900 34px ${SERIF}`;
+    ctx.fillText(w.flipped ? '뒤집힘 ▲' : '그대로', 88, 820);
+    ctx.strokeStyle = GOLD;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(88, 880);
+    ctx.lineTo(W - 88, 880);
+    ctx.stroke();
+    ctx.fillStyle = '#4a3a25';
+    ctx.font = `700 29px ${SANS}`;
+    ctx.fillText(`출처: GenRank.com · 측정 주 ${rb.getState().week || ''} (방법론 v${rb.getState().method || ''})`, 88, 902);
+    ctx.fillStyle = MUTED;
+    ctx.font = `500 21px ${SANS}`;
+    ctx.fillText('GenRank.com AI 추천 랭킹 실데이터 × 날씨 모드 전환 · 지어낸 수치 없음', 88, 946);
+    ctx.fillText('제작 존킴(Johnkim) · startupinsight108-pixel.github.io/ondarmi-rank-battle', 88, 982);
+    ctx.save();
+    ctx.translate(W - 148, H - 148);
+    ctx.rotate(-0.06);
+    ctx.strokeStyle = CRIMSON;
+    ctx.lineWidth = 5;
+    ctx.fillStyle = 'rgba(166, 52, 41, .08)';
+    roundRectPath(ctx, -52, -52, 104, 104, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = CRIMSON;
+    ctx.font = `900 40px ${SERIF}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('逆', 0, 0);
+    ctx.restore();
+    try {
+      return cv.toDataURL('image/png');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function loadWfiFavs() {
+    try {
+      const v = JSON.parse(window.localStorage.getItem('ondarmi-rank-battle:v3:wfi-favs') || '[]');
+      return Array.isArray(v) ? v.filter((f) => f && MODES[f.mode] && COMPS.some((c) => c.id === f.comp) && SLOTS.some((s) => s.id === f.slot)).slice(0, 8) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function saveWfiFavs() {
+    try {
+      window.localStorage.setItem('ondarmi-rank-battle:v3:wfi-favs', JSON.stringify(S.wfiFavs));
+    } catch (e) {
+      /* 저장 실패해도 화면은 계속 */
+    }
+  }
 
   function dcMoveInfo(r, prevAvailable) {
     if (prevAvailable === false) return ['지난주 순위 없음(이번 주 첫 측정)', 'mv mv-same'];
@@ -779,12 +1211,43 @@ ${rows}
     const root = $('#defaultCourse');
     if (!root || !S.ready) return;
     if (!v) {
-      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') {
+      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout' || S.weatherStatus === 'empty' || S.weatherStatus === 'offline') {
         if (_dcKey) restoreDcStatic();
         dcSetState(DC_FAIL_STATE, 'is-fallback');
       } else if (!_dcKey && (S.weatherStatus === 'loading' || S.weatherStatus === 'slow')) {
         dcSetState(DC_STATIC_STATE, '');
       }
+      return;
+    }
+    if (v && v.wfi) {
+      // WFI 시뮬레이터에서 고른 모드 — 기본 코스를 가정 모드로 다시 그린다
+      const slot = S.slot;
+      const comp = S.comp;
+      const cell = COURSE_TABLE[v.mode][comp][slot];
+      if (!cell) return;
+      const key = ['wfi', v.mode, comp, slot].join('|');
+      if (key !== _dcKey) {
+        _dcKey = key;
+        root.dataset.source = 'wfi';
+        root.dataset.mode = v.mode;
+        root.dataset.slot = slot;
+        root.dataset.comp = comp;
+        const badge = $('#dcModeBadge');
+        const why = $('#dcWhy');
+        const steps = $('#dcSteps');
+        const cross = $('#dcCross');
+        const title = $('#defaultCourseTitle');
+        if (badge) {
+          badge.className = `wc-mode ${M.cls}`;
+          badge.textContent = `판도 역전 시뮬레이터 · ${M.name} 모드 가정 · ${M.tag}`;
+        }
+        if (title) title.innerHTML = `판도 역전 시뮬레이터 — ${esc(M.name)}로 바꾸면 <span class="dc-title-sub">${esc(compOf(comp).name)} × ${esc(slotOf(slot).name)} 3단계</span>`;
+        if (why) why.innerHTML = dcWhyHtml(v, cell);
+        if (steps) steps.innerHTML = cell.map((k, i) => dcStepHtml(k, i, v, slot, comp)).join('\n');
+        if (cross) cross.innerHTML = dcCrossHtml(comp, slot, v.mode);
+        rb.syncBookmarkButtons();
+      }
+      dcSetState(`판도 역전 시뮬레이터 — ${esc(M.name)} 모드로 바꿀 때의 코스를 보여드립니다(가정). 실제 날씨 코스는 [실시간 날씨로 갱신]을 눌러 주세요.`, 'is-live');
       return;
     }
     const M = MODES[v.mode];
@@ -834,13 +1297,20 @@ ${rows}
     if (st === 'slow') {
       return `<p class="wx-msg wx-slow">날씨 응답이 조금 느려요. 잠시만 더 기다려 주세요… <small>8초까지 기다린 뒤에도 응답이 없으면 다시 시도 버튼을 보여드릴게요.</small></p>`;
     }
-    if (st === 'timeout' || st === 'error') {
-      const lead =
-        st === 'timeout'
-          ? '날씨 응답이 8초를 넘어 요청을 멈췄어요.'
-          : '날씨를 불러오지 못했어요 (네트워크 오류).';
-      return `<div class="wx-fallback" id="wxFallback">
-        <p class="wx-msg wx-err"><strong>${lead}</strong> 기온을 직접 고르면 같은 규칙으로 코스를 만들 수 있어요.</p>
+    if (st === 'timeout' || st === 'error' || st === 'empty' || st === 'offline') {
+      // v3.4: 빈 결과 · 오프라인 · HTTP · JSON 오류를 각각 다른 문구로 안내 (classifyWeatherError)
+      const kind = S.weatherErrorKind || { offline: 'offline', timeout: 'timeout', empty: 'empty' }[st] || 'network';
+      const detail = S.weatherErrorDetail ? ` (${S.weatherErrorDetail})` : '';
+      const lead = {
+        timeout: '날씨 응답이 8초를 넘어 요청을 멈췄어요.',
+        empty: '날씨 데이터가 비어 있어요(빈 결과).',
+        offline: '오프라인 상태예요. 연결이 돌아오면 자동으로 다시 시도할게요.',
+        http: `날씨를 불러오지 못했어요${detail}.`,
+        json: '날씨 응답을 해석하지 못했어요(JSON 오류).',
+        network: '날씨를 불러오지 못했어요 (네트워크 오류).',
+      }[kind] || '날씨를 불러오지 못했어요 (네트워크 오류).';
+      return `<div class="wx-fallback" id="wxFallback" data-kind="${kind}">
+        <p class="wx-msg wx-err"><strong>${lead}</strong> 기온을 직접 고르면 같은 규칙으로 코스를 만들 수 있어요. 아래 기본 코스와 판도 역전 비교는 그대로입니다.</p>
         <label class="wx-manual-label" for="manualTemp">기온 직접 선택 <output id="manualTempOut" for="manualTemp">${S.manual.temp}°C</output></label>
         <input type="range" id="manualTemp" min="-15" max="35" step="1" value="${S.manual.temp}" aria-label="기온 직접 선택 (섭씨)">
         <label class="wx-wet"><input type="checkbox" id="manualWet"${S.manual.wet ? ' checked' : ''}> 비·눈 예보</label>
@@ -897,7 +1367,17 @@ ${rows}
       if (elMode) {
         elMode.className = 'wc-mode';
         elMode.textContent =
-          st === 'slow' ? '날씨 응답이 느려요…' : st === 'timeout' ? '날씨 응답 시간 초과' : st === 'error' ? '날씨를 불러오지 못했어요' : '날씨 불러오는 중…';
+          st === 'slow'
+            ? '날씨 응답이 느려요…'
+            : st === 'timeout'
+            ? '날씨 응답 시간 초과'
+            : st === 'empty'
+            ? '날씨 데이터가 비어 있어요'
+            : st === 'offline'
+            ? '오프라인 상태'
+            : st === 'error'
+            ? '날씨를 불러오지 못했어요'
+            : '날씨 불러오는 중…';
       }
       if (elTemp) elTemp.textContent = '–°';
       if (elCond) {
@@ -907,14 +1387,14 @@ ${rows}
       if (elRange) elRange.textContent = '';
       if (elWhy) {
         elWhy.textContent =
-          st === 'error' || st === 'timeout'
+          st === 'error' || st === 'timeout' || st === 'empty' || st === 'offline'
             ? '날씨 없이도 코스를 만들 수 있어요. 아래에서 기온을 직접 고르면 같은 규칙(한파·비·눈·무더위·쾌적 야외)으로 3단계를 짭니다.'
             : '날씨를 불러오는 대로 오늘 날씨에 맞는 3단계 코스를 만들어 드려요.';
       }
       if (btn) btn.disabled = true;
       if (ctaNote) {
         ctaNote.textContent =
-          st === 'error' || st === 'timeout'
+          st === 'error' || st === 'timeout' || st === 'empty' || st === 'offline'
             ? '날씨를 불러오지 못했어요 — 아래에서 기온을 직접 고르면 코스를 만들 수 있어요.'
             : '날씨를 불러오는 중이에요… 잠시만요.';
       }
@@ -955,6 +1435,8 @@ ${rows}
     const seq = ++S.weatherSeq;
     S.weatherStatus = 'loading';
     S.weather = null;
+    S.weatherErrorKind = '';
+    S.weatherErrorDetail = '';
     renderWeatherCard();
 
     const ctrl = new AbortController();
@@ -987,14 +1469,25 @@ ${rows}
       } catch (e) {
         throw new Error(timedOut ? 'TIMEOUT' : 'NETWORK');
       }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        S.weatherErrorKind = 'http';
+        S.weatherErrorDetail = 'HTTP ' + res.status;
+        throw new Error('HTTP ' + res.status);
+      }
       let j;
       try {
         j = await res.json();
       } catch (e) {
+        S.weatherErrorKind = 'json';
+        S.weatherErrorDetail = 'JSON 오류';
         throw new Error('JSON');
       }
-      if (!j || !j.current || !j.daily || !Array.isArray(j.daily.time) || !j.daily.time.length) throw new Error('SHAPE');
+      // v3.4: 응답이 200이어도 실제 값이 비었으면 (빈 결과) 로 분류해 안내한다
+      if (!j || !j.current || !j.daily || !Array.isArray(j.daily.time) || !j.daily.time.length) {
+        S.weatherErrorKind = 'empty';
+        S.weatherErrorDetail = '빈 결과';
+        throw new Error('EMPTY');
+      }
       if (seq !== S.weatherSeq) return;
       clearTimeout(slowTimer);
       clearTimeout(toTimer);
@@ -1031,10 +1524,34 @@ ${rows}
       clearTimeout(slowTimer);
       clearTimeout(toTimer);
       S.weather = null;
-      S.weatherStatus = timedOut || (err && err.message === 'TIMEOUT') ? 'timeout' : 'error';
+      const cls = classifyWeatherError(err, timedOut);
+      S.weatherStatus = cls;
       renderWeatherCard();
     }
   }
+
+  // --------------------------------------------------------------------------
+  // v3.4 오류 분류 — 빈 결과 · 오프라인 · HTTP · JSON · 타임아웃을 각각 다른 문구로
+  // --------------------------------------------------------------------------
+  function classifyWeatherError(err, timedOut) {
+    if (timedOut || (err && err.message === 'TIMEOUT')) return 'timeout';
+    const msg = String((err && err.message) || '');
+    if (msg === 'EMPTY') return S.weatherErrorKind === 'empty' ? 'empty' : 'network';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    if (S.weatherErrorKind === 'http') return 'error';
+    if (S.weatherErrorKind === 'json') return 'error';
+    if (msg.indexOf('HTTP ') === 0) { S.weatherErrorKind = 'http'; S.weatherErrorDetail = msg; return 'error'; }
+    if (msg === 'JSON') return 'error';
+    return 'error'; // 네트워크 실패도 기존과 같은 'error' 상태 · 문구만 다르게 분류
+  }
+  // 연결이 돌아오면 오프라인 상태였던 날씨를 자동으로 다시 시도한다
+  window.addEventListener('online', () => {
+    if (S.weatherStatus === 'offline' && S.city) {
+      S.weatherErrorKind = '';
+      fetchWeather(S.city);
+      rb.toast('연결이 돌아왔어요 — 날씨를 다시 불러옵니다');
+    }
+  });
 
   function requestGeolocation() {
     const seq = ++S.geoSeq;
@@ -1487,6 +2004,7 @@ ${stepsHtml}
   }
 
   let copyResetTimer = 0;
+  let currentWfi = null; // v3.4 WFI 시뮬레이터 현재 상태 (renderWfi 가 채운다)
 
   function copyTextFallback(text) {
     const ta = document.createElement('textarea');
@@ -1832,6 +2350,29 @@ ${stepsHtml}
       else selectCity(cityBtn.dataset.city);
       return;
     }
+    // v3.4 WFI 모드 전환 버튼 — 1클릭으로 전후 비교를 다시 그린다
+    const wfiModeBtn = e.target.closest('#wfiModes [data-wfi-mode]');
+    if (wfiModeBtn) {
+      const m = wfiModeBtn.dataset.wfiMode;
+      if (m && MODES[m]) {
+        S.wfiMode = m;
+        renderWfi();
+        renderWeatherCard();
+      }
+      return;
+    }
+    if (e.target.closest('#wfiShare')) {
+      wfiShareCard();
+      return;
+    }
+    if (e.target.closest('#wfiIcs')) {
+      wfiDownloadIcs();
+      return;
+    }
+    if (e.target.closest('#wfiFav')) {
+      toggleWfiFav();
+      return;
+    }
     const dateBtn = e.target.closest('#dateChips [data-date]');
     if (dateBtn) {
       S.dateOpt = dateBtn.dataset.date;
@@ -1845,6 +2386,7 @@ ${stepsHtml}
       S.slot = slotBtn.dataset.slot;
       savePrefs();
       renderSlotChips();
+      renderWfi();
       renderWeatherCard();
       return;
     }
@@ -1853,6 +2395,7 @@ ${stepsHtml}
       S.comp = compBtn.dataset.comp;
       savePrefs();
       renderCompChips();
+      renderWfi();
       renderWeatherCard();
       return;
     }
@@ -1900,8 +2443,16 @@ ${stepsHtml}
       rb.showScreen('screen-title');
       window.scrollTo(0, 0);
     } else if (act === 'weather-retry') {
+      S.wfiMode = null; // 실제 날씨로 돌아가면 WFI도 기본 비교로
       fetchWeather(S.city);
       rb.toast('날씨를 다시 불러오고 있어요…');
+    } else if (act === 'wfi-fav-open') {
+      openWfiFav(actEl.dataset.favId);
+    } else if (act === 'wfi-fav-clear') {
+      S.wfiFavs = [];
+      saveWfiFavs();
+      renderWfi();
+      rb.toast('즐겨찾기한 시나리오를 비웠어요');
     } else if (act === 'course-open') {
       openSaved(actEl.dataset.courseId);
     } else if (act === 'archive-clear') {
@@ -1917,14 +2468,14 @@ ${stepsHtml}
       S.manual.temp = Number(e.target.value);
       const out = $('#manualTempOut');
       if (out) out.textContent = `${S.manual.temp}°C`;
-      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') S.weatherStatus = 'manual';
+      if (['error', 'timeout', 'empty', 'offline'].includes(S.weatherStatus)) S.weatherStatus = 'manual';
       renderWeatherCard();
     }
   });
   document.addEventListener('change', (e) => {
     if (e.target && e.target.id === 'manualWet') {
       S.manual.wet = !!e.target.checked;
-      if (S.weatherStatus === 'error' || S.weatherStatus === 'timeout') S.weatherStatus = 'manual';
+      if (['error', 'timeout', 'empty', 'offline'].includes(S.weatherStatus)) S.weatherStatus = 'manual';
       renderWeatherCard();
     }
   });
@@ -1935,6 +2486,7 @@ ${stepsHtml}
   function initPlanner() {
     S.prefs = loadPrefs();
     S.archive = loadArchive();
+    S.wfiFavs = loadWfiFavs();
     S.dateOpt = DATES.some((d) => d.id === S.prefs.dateOpt) ? S.prefs.dateOpt : 'today';
     S.slot = SLOTS.some((s) => s.id === S.prefs.slot) ? S.prefs.slot : defaultSlot();
     S.comp = COMPS.some((c) => c.id === S.prefs.comp) ? S.prefs.comp : 'duo';
@@ -1944,11 +2496,13 @@ ${stepsHtml}
     renderChips();
     renderArchive();
     renderWeatherCard();
+    renderWfi();
     fetchWeather(S.city);
 
     rb.onReady(() => {
       S.ready = true;
       renderArchive();
+      renderWfi();
       renderWeatherCard();
       rb.syncBookmarkButtons();
     });
@@ -1967,6 +2521,7 @@ ${stepsHtml}
         archive: S.archive,
       }),
       weatherView,
+      getWfi: () => currentWfi,
       buildIcs: () => (S.course ? buildIcs(S.course) : ''),
       courseShareText: () => (S.course ? courseShareText(S.course) : ''),
       COURSE_TABLE,

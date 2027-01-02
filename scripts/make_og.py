@@ -87,7 +87,7 @@ def main():
     d.text((x - 4 + w1 + 26, 122), t2, font=ft, fill=GOLD_B)
     w2 = d.textlength(t2, font=ft)
     d.rectangle([x - 2, 262, x + w1 + w2 + 22, 270], fill=CRIMSON)
-    d.text((x, 282), "ONDARMI RANK BATTLE · v3.3 — 날씨가 뒤집는 AI 추천 판도", font=f(SERIF, 23), fill=GOLD)
+    d.text((x, 282), "ONDARMI RANK BATTLE · v3.4 — 날씨가 뒤집는 AI 추천 판도", font=f(SERIF, 23), fill=GOLD)
 
     d.text((x, 338), "GenRank 판도 지수 × 실시간 날씨 — 실내·외를 뒤집는 3단계 코스", font=f(SERIF, 25), fill=HANJI)
     d.text((x, 392), f"정적 기본 코스(JS 없이도) {n_card}장 스냅샷 · Open-Meteo 실시간 날씨 · .ics · 지도 · 공유 카드", font=f(SANS, 19), fill=(214, 198, 164))

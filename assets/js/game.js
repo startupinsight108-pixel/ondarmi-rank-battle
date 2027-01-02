@@ -1,5 +1,5 @@
 /* ==========================================================================
-   온닮이 랭크 대전 v3.2 · game.js (v2.0 판도 엔진 + v3.2 플래너·정적 기본 코스 연동 API)
+   온닮이 랭크 대전 v3.4 · game.js (v2.0 판도 엔진 + v3 플래너·정적 기본 코스·판도 역전 지수 연동 API)
    - 모든 카드·점수·순위는 data/genrank_snapshot.json (GenRank.com API v2 실응답)에서만 읽는다.
    - 격차·점유율·판정·변동·추격 난이도는 data/insights.json (같은 응답에서 자동 계산)을 그대로 읽는다.
    - 새 수치를 지어내는 코드는 없다.
@@ -28,7 +28,7 @@
 
   const SITE = 'https://startupinsight108-pixel.github.io/ondarmi-rank-battle';
   const NUM = ['一', '二', '三'];
-  const VERSION = 'v3.2';
+  const VERSION = 'v3.4';
   const GAUGE_MAX = 50;
   const LOAD_TIMEOUT_MS = 8000;
   const LOAD_SLOW_MS = 4000;

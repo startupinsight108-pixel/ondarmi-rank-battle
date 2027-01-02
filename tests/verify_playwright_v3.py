@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""온닮이 랭크 대전 v3.3 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844 · JS 꺼짐 정적)
+"""온닮이 랭크 대전 v3.4 — Playwright 실제 클릭 검증 (데스크톱 1280×720 · 모바일 390×844 · JS 꺼짐 정적)
+
+v3.4 추가 검증: 첫 화면 「날씨-순위 판도 역전 지수 (Weather-Flip Index)」 시뮬레이터(#wfi — 8/9·88.9%·전후 카드·
+GenRank 원문 링크 4개·원문 주소 문자열 표시), #resilience 오류 대응 코드 지도(정적), FAQ 7문, README/PROPOSAL/VERIFICATION 문서 동기화.
+오류·폴백 7종 시뮬레이션은 tests/verify_resilience_v34.py 에서 따로 실측한다.
 
 실행: python3 tests/verify_playwright_v3.py
 결과: verify/report_v3.json · verify/v3_*.png
@@ -73,6 +77,12 @@ def f2(x):
 def num2(x):
     d = Decimal(str(float(x))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return f"{d:,}"
+
+
+def tstr(x):
+    """JS round1 표시와 같은 기온 문자열 (-8.0 → '-8', -6.3 → '-6.3')."""
+    x = float(x)
+    return str(int(x)) if x == int(x) else f"{x:.1f}"
 
 
 checks = []
@@ -236,8 +246,8 @@ def run_desktop(browser):
     h1_txt = " ".join(page.inner_text("#gameTitle").split())
     tag_txt = page.inner_text(".planner-tagline").strip()
     check("v3.3 desktop: 히어로 h1 = '날씨가 뒤집는 AI 추천 판도'", h1_txt == "날씨가 뒤집는 AI 추천 판도", h1_txt)
-    check("v3.3 desktop: 부제 = '온닮이 랭크 대전 v3.3 · 판도 지수 × 날씨 의사결정 엔진'", "온닮이 랭크 대전 v3.3" in tag_txt and "판도 지수 × 날씨" in tag_txt and "의사결정 엔진" in tag_txt, tag_txt)
-    check("v3.3 desktop: 히어로 제목에서 '온닮이 랭크 대전' 제거 · v3.3 표기", "온닮이" not in h1_txt and "랭크 대전" not in h1_txt and "v3.3" in t, (h1_txt, t[:120]))
+    check("v3.4 desktop: 부제 = '온닮이 랭크 대전 v3.4 · 판도 지수 × 날씨 의사결정 엔진'", "온닮이 랭크 대전 v3.4" in tag_txt and "판도 지수 × 날씨" in tag_txt and "의사결정 엔진" in tag_txt, tag_txt)
+    check("v3.4 desktop: 히어로 제목에서 '온닮이 랭크 대전' 제거 · v3.4 표기", "온닮이" not in h1_txt and "랭크 대전" not in h1_txt and "v3.4" in t, (h1_txt, t[:120]))
     ul = hero_underline(page)
     check(
         "v3.3 desktop: 주홍 밑줄이 글자 아래(내용 상자 바닥보다 아래, 3~4px) — 관통 없음",
@@ -274,6 +284,12 @@ def run_desktop(browser):
         page.evaluate("() => { const cs = getComputedStyle(document.querySelector('.topbar')); return cs.backgroundColor === 'rgb(20, 16, 11)' && cs.backgroundImage === 'none'; }"),
     )
     page.screenshot(path=os.path.join(VERIFY, "v33_home_1280.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v34_home_1280.png"))
+    page.locator("#wfi").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
+    page.screenshot(path=os.path.join(VERIFY, "v34_wfi_1280.png"))
+    page.locator("#planner").scroll_into_view_if_needed()
+    page.wait_for_timeout(150)
     page.screenshot(path=os.path.join(VERIFY, "v3_home_1280.png"))
     page.screenshot(path=os.path.join(VERIFY, "v31_home_1280.png"))
     page.screenshot(path=os.path.join(VERIFY, "v32_home_1280.png"))
@@ -302,9 +318,9 @@ def run_desktop(browser):
     wc_txt = page.inner_text("#weatherCard")
     mode_name = MODE_NAMES[exp["mode"]]
     check(f"desktop: 날씨 모드 판정({mode_name}) = 독립 재계산과 일치", mode_name in page.inner_text("#wcMode"), (page.inner_text("#wcMode"), exp))
-    check("desktop: 날씨 카드에 실제 기온 표시", (f"{exp['temp']}" in page.inner_text("#wcTemp")), (page.inner_text("#wcTemp"), exp["temp"]))
-    check("desktop: 날씨 카드에 강수확률·최저/최고 표시", f"강수확률 {exp['pop']}%" in wc_txt and f"최저 {exp['tmin']}°" in wc_txt and f"최고 {exp['tmax']}°" in wc_txt, wc_txt)
-    check("desktop: '왜 오늘 이 코스' 근거 문장에 실제 기온·강수 수치", f"{exp['temp']}°C" in wc_txt and f"강수확률 {exp['pop']}%" in wc_txt)
+    check("desktop: 날씨 카드에 실제 기온 표시", (tstr(exp["temp"]) in page.inner_text("#wcTemp")), (page.inner_text("#wcTemp"), exp["temp"]))
+    check("desktop: 날씨 카드에 강수확률·최저/최고 표시", f"강수확률 {exp['pop']}%" in wc_txt and f"최저 {tstr(exp['tmin'])}°" in wc_txt and f"최고 {exp['tmax']}°" in wc_txt, wc_txt)
+    check("desktop: '왜 오늘 이 코스' 근거 문장에 실제 기온·강수 수치", f"{tstr(exp['temp'])}°C" in wc_txt and f"강수확률 {exp['pop']}%" in wc_txt)
     wc_norm = wc_txt.replace("\u00a0", " ")
     check(
         "v3.1 desktop: 날씨 카드·근거 문장의 강수확률 뒤 '(일 최대)' 표기",
@@ -321,7 +337,7 @@ def run_desktop(browser):
     check("v3.3 desktop: #defaultCourse 가 실시간 Open-Meteo 모드로 갱신(data-source=live)", dc_src == "live", dc_src)
     check("v3.3 desktop: 갱신된 3단계 = COURSE_TABLE[실시간 날씨 모드 × 선택 동행 × 선택 일정]과 일치", dc_cats == dc_exp_cell, (dc_cats, dc_exp_cell, exp["mode"], st["comp"], st["slot"]))
     dc_state = page.inner_text("#dcLiveState")
-    check("v3.3 desktop: 기본 코스 상태줄 = '실시간 Open-Meteo 연동 완료' + 도시·실측 기온", "실시간 Open-Meteo 연동 완료" in dc_state and "서울" in dc_state and f"{exp['temp']}°C" in dc_state, dc_state)
+    check("v3.3 desktop: 기본 코스 상태줄 = '실시간 Open-Meteo 연동 완료' + 도시·실측 기온", "실시간 Open-Meteo 연동 완료" in dc_state and "서울" in dc_state and tstr(exp["temp"]) in dc_state, dc_state)
     dc_badge = page.inner_text("#dcModeBadge")
     check("v3.3 desktop: 기본 코스 배지 = '서울 실시간 · 한파/…' 실시간 모드 배지", "서울 실시간" in dc_badge and mode_name in dc_badge, dc_badge)
     dc_brands = page.eval_on_selector_all("#dcSteps .cstep", "els => els.map(e => ({id: e.dataset.brandId, rank: Number(e.dataset.brandRank), name: e.querySelector('.cstep-brand').textContent.trim(), score: e.querySelector('.cstep-score').textContent.trim()}))")
@@ -331,7 +347,7 @@ def run_desktop(browser):
     dc_ev_ok = all(x in dc_txt for x in ("1·2위 격차", "이번 주 판정", "지난주 대비", "상위 3개 점유율", "출처: GenRank.com · 측정 주 " + WEEK, "브랜드 원문 · GenRank.com", "업종 원문 · GenRank.com"))
     check("v3.3 desktop: 기본 코스 카드마다 격차·판정·점유율·주간 변동·원문 링크·측정 주 표기", dc_ev_ok, dc_txt[:200])
     check("v3.3 desktop: 기본 코스 3단계 모두 GenRank.com 원문 링크(브랜드 3 + 업종 3+)", page.locator("#dcSteps a[href^='https://www.genrank.com/ko-kr/e/']").count() == 3 and page.locator("#dcSteps a[href^='https://www.genrank.com/ko-kr/c/']").count() >= 3)
-    check("v3.3 desktop: 기본 코스 '왜 이 3단계인가'에 실측 기온·강수확률(일 최대) 근거", f"{exp['temp']}°C" in page.inner_text("#dcWhy") and f"강수확률 {exp['pop']}% (일 최대)" in page.inner_text("#dcWhy").replace("\u00a0", " "))
+    check("v3.3 desktop: 기본 코스 '왜 이 3단계인가'에 실측 기온·강수확률(일 최대) 근거", f"{tstr(exp['temp'])}°C" in page.inner_text("#dcWhy") and f"강수확률 {exp['pop']}% (일 최대)" in page.inner_text("#dcWhy").replace("\u00a0", " "))
     cross_txt = page.inner_text("#dcCross")
     check("v3.3 desktop: 교차 인사이트 박스(날씨가 실내·실외를 뒤집는다·20개 업종 300개·필터 체인·판도 지수 정의)", all(k in cross_txt for k in ("날씨가 실내·실외를 뒤집는다", "20개 업종", "300개 브랜드 카드", "12개 업종", "판도 지수", "1·2위 격차율")) and page.locator("#dcCross .dc-flip-table tbody tr").count() == 4)
     check("v3.3 desktop: 교차 비교표에 실내 3단계·야외 포함 행과 쾌적 야외 1단계 식물 및 가드닝", "실내 3단계" in cross_txt and "야외 포함" in cross_txt and "식물 및 가드닝" in cross_txt)
@@ -347,7 +363,31 @@ def run_desktop(browser):
     mini_txt = page.inner_text("#dcMini")
     check("v3.3 desktop: 첫 화면 기본 코스 요약(#dcMini)도 실시간 모드·선택 조건으로 갱신", "오늘의 추천 코스 3단계" in mini_txt and "서울" in mini_txt and mode_name in mini_txt and all(CAT[k]["rankings"][0]["name"] in mini_txt for k in dc_exp_cell), mini_txt[:200])
     mb = box(page, "#dcMini")
-    check("v3.3 desktop: #dcMini(실브랜드 3·점수·격차·판정·원문 링크)가 1280×720 첫 뷰포트 안 — 스크롤 0에서 바로 읽힘", mb and mb["top"] >= 0 and mb["bottom"] <= 720 and page.evaluate("() => window.scrollY") == 0, mb)
+    check("v3.4 desktop: #dcMini(실브랜드 3·점수·격차·판정·원문 링크)가 기본 코스 상단에 존재 · 갱신됨", mb and mb["h"] > 0)
+    # ---- v3.4 날씨-순위 판도 역전 지수(WFI) — 첫 화면 시뮬레이터
+    wb = box(page, "#wfi")
+    wfi_txt = " ".join(page.inner_text("#wfi").split())
+    check(
+        "v3.4 desktop: 첫 화면(스크롤 0)에 「날씨-순위 판도 역전 지수(Weather-Flip Index)」 8/9 · 88.9% · 모드 전환 버튼 4종이 뷰포트 안",
+        wb and wb["top"] >= 0 and wb["top"] < 720 and page.inner_text("#wfiScore").strip() == "8/9" and "88.9%" in page.inner_text("#wfiPct") and page.locator("#wfiModes .wfi-mode").count() == 4,
+        (wb, page.inner_text("#wfiScore")),
+    )
+    check(
+        "v3.4 desktop: WFI 전후 카드 = 한파 컴포즈커피 196.17점 → 쾌적 야외 산세베리아 165.23점 + 근거(1위 격차율 13.4% → 10.5%)",
+        page.get_attribute("#wfiBefore", "data-cat") == "places-cafes" and page.get_attribute("#wfiAfter", "data-cat") == "animals-plants"
+        and "컴포즈커피 196.17점" in wfi_txt and "산세베리아 165.23점" in wfi_txt and "13.4% → 10.5%" in wfi_txt,
+        wfi_txt[:300],
+    )
+    check(
+        "v3.4 desktop: WFI 카드마다 GenRank.com 원문 링크(브랜드+업종 × 전후 4개)와 원문 주소 문자열 표시",
+        page.locator("#wfi a.wfi-origin[href^='https://www.genrank.com/']").count() == 4
+        and "www.genrank.com/ko-kr/e/" in page.inner_text("#wfiBefore .wfi-links")
+        and "www.genrank.com/ko-kr/c/" in page.inner_text("#wfiAfter .wfi-links"),
+    )
+    check(
+        "v3.4 desktop: WFI 바로 쓰기 3버튼(공유 카드 PNG · 캘린더 .ics · ☆ 즐겨찾기) + 즐겨찾기 안내",
+        page.locator("#wfiShare").count() == 1 and page.locator("#wfiIcs").count() == 1 and page.locator("#wfiFav").count() == 1 and "즐겨찾기" in page.inner_text("#wfiFavs"),
+    )
 
     # 날짜 칩 라벨이 실제 예보 날짜(오늘/내일/주말)
     date_txt = page.inner_text("#dateChips")
@@ -370,19 +410,19 @@ def run_desktop(browser):
     st = pstate(page)
     exp2 = expected_view_from_state(st)
     check("desktop: 내일 선택 → 내일 예보로 모드 재판정", MODE_NAMES[exp2["mode"]] in page.inner_text("#wcMode") and exp2["dateStr"] != exp["dateStr"], (page.inner_text("#wcMode"), exp2))
-    check("desktop: 내일 날씨 카드 최저/최고", f"최저 {exp2['tmin']}°" in page.inner_text("#weatherCard") and f"최고 {exp2['tmax']}°" in page.inner_text("#weatherCard"))
+    check("desktop: 내일 날씨 카드 최저/최고", f"최저 {tstr(exp2['tmin'])}°" in page.inner_text("#weatherCard") and f"최고 {tstr(exp2['tmax'])}°" in page.inner_text("#weatherCard"))
     page.click('[data-date="today"]')
     page.click('[data-city="seoul"]')
     wait_weather(page, "seoul")
-    page.click('[data-slot="halfday"]')
-    page.click('[data-comp="family"]')
+    page.click('#slotChips [data-slot="halfday"]')
+    page.click('#compChips [data-comp="family"]')
     page.wait_for_timeout(80)
     prefs = storage(page, "ondarmi-rank-battle:v3:planner-prefs")
     check("desktop: 조건 선택이 localStorage에 기억됨", isinstance(prefs, dict) and prefs.get("slot") == "halfday" and prefs.get("comp") == "family" and prefs.get("cityId") == "seoul", prefs)
 
     # 다시 기본 조건(밤·연인·친구)으로
-    page.click('[data-slot="evening"]')
-    page.click('[data-comp="duo"]')
+    page.click('#slotChips [data-slot="evening"]')
+    page.click('#compChips [data-comp="duo"]')
     page.wait_for_timeout(80)
 
     # ---- 4. 30초 코스 만들기
@@ -395,7 +435,7 @@ def run_desktop(browser):
     check("desktop: 코스 화면 전환", page.locator("#screen-course:not([hidden])").count() == 1)
     check("desktop: 코스 제목(날짜·밤 코스·서울·연인·친구)", "밤 코스 · 서울 · 연인·친구" in page.inner_text(".course-title"), page.inner_text(".course-title"))
     check("desktop: 코스 모드 배지 = 날씨 판정과 일치", MODE_NAMES[exp["mode"]] in page.inner_text(".course-meta"), page.inner_text(".course-meta"))
-    check("desktop: '왜 오늘 이 코스인가' 실제 수치 근거", "왜 오늘 이 코스인가" in ct and f"{exp['temp']}°C" in ct and f"강수확률 {exp['pop']}%" in ct)
+    check("desktop: '왜 오늘 이 코스인가' 실제 수치 근거", "왜 오늘 이 코스인가" in ct and f"{tstr(exp['temp'])}°C" in ct and f"강수확률 {exp['pop']}%" in ct)
     ct_norm = ct.replace("\u00a0", " ")
     check(
         "v3.1 desktop: 코스 근거 문장·요약의 강수확률 뒤 '(일 최대)' 표기",
@@ -535,7 +575,7 @@ def run_desktop(browser):
         for k in (
             dlabel,
             "밤 코스 · 서울 · 연인·친구",
-            f"{exp['temp']}°C",
+            f"{tstr(exp['temp'])}°C",
             f"강수확률 {exp['pop']}% (일 최대)",
             "출처: GenRank.com · 측정 주 " + WEEK,
             "https://startupinsight108-pixel.github.io/ondarmi-rank-battle/",
@@ -614,7 +654,7 @@ def run_desktop(browser):
     else:
         ok_desc = ok_desc and "쾌적 야외" in ics_u
     check("desktop: .ics DESCRIPTION에 3단계 브랜드·GenRank 업종 URL·날씨 근거", ok_desc, ics_u[:900])
-    check("desktop: .ics 출처·측정 주·v3.3·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.3" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
+    check("desktop: .ics 출처·측정 주·v3.4·사이트 URL", f"출처: GenRank.com · 측정 주 {WEEK}" in ics_u and "온닮이 랭크 대전 v3.4" in ics_u and "startupinsight108-pixel.github.io/ondarmi-rank-battle" in ics_u)
     check("desktop: .ics 미리보기 pre = 다운로드한 내용", page.eval_on_selector("#icsPre", "e => e.textContent") == ics_text)
     check("desktop: .ics 줄바꿈 CRLF · 75옥텟 폴딩", ics_text.count("\r\n") >= 15)
 
@@ -632,8 +672,14 @@ def run_desktop(browser):
     check("desktop: 새로고침 후 보관함 유지(1개)", page.locator("#courseArchive .archive-item").count() == 1)
     a_txt = page.inner_text("#courseArchive")
     check("desktop: 보관함 항목에 날짜·도시·모드·3개 업종 표시", "밤" in a_txt and "서울" in a_txt and MODE_NAMES[exp["mode"]] in a_txt and all(CAT[k]["name_ko"] in a_txt for k in exp_steps), a_txt[:200])
+    _prefs_dbg = {
+        "city": page.get_attribute('[data-city="seoul"]', "aria-pressed"),
+        "slot": page.get_attribute('#slotChips [data-slot="evening"]', "aria-pressed"),
+        "comp": page.get_attribute('#compChips [data-comp="duo"]', "aria-pressed"),
+        "ls": page.evaluate("() => localStorage.getItem('ondarmi-rank-battle:v3:planner-prefs')"),
+    }
     check("desktop: 새로고침 후 조건 기억(서울·오늘·밤·연인·친구)",
-          page.get_attribute('[data-city="seoul"]', "aria-pressed") == "true" and page.get_attribute('[data-slot="evening"]', "aria-pressed") == "true" and page.get_attribute('[data-comp="duo"]', "aria-pressed") == "true")
+          _prefs_dbg["city"] == "true" and _prefs_dbg["slot"] == "true" and _prefs_dbg["comp"] == "true", _prefs_dbg)
     page.click("#courseArchive .archive-item")
     page.wait_for_selector("#screen-course:not([hidden])")
     page.wait_for_timeout(150)
@@ -732,8 +778,8 @@ def run_mobile(browser):
     h1m = " ".join(page.inner_text("#gameTitle").split())
     tagm = page.inner_text(".planner-tagline").strip()
     check(
-        "v3.3 mobile: 히어로 h1 = '날씨가 뒤집는 AI 추천 판도' · 부제 '온닮이 랭크 대전 v3.3 · 판도 지수 × 날씨 … 엔진'",
-        h1m == "날씨가 뒤집는 AI 추천 판도" and "온닮이 랭크 대전 v3.3" in tagm and "판도 지수 × 날씨" in tagm and "엔진" in tagm,
+        "v3.4 mobile: 히어로 h1 = '날씨가 뒤집는 AI 추천 판도' · 부제 '온닮이 랭크 대전 v3.4 · 판도 지수 × 날씨 … 엔진'",
+        h1m == "날씨가 뒤집는 AI 추천 판도" and "온닮이 랭크 대전 v3.4" in tagm and "판도 지수 × 날씨" in tagm and "엔진" in tagm,
         (h1m, tagm),
     )
     ulm = hero_underline(page)
@@ -751,7 +797,23 @@ def run_mobile(browser):
         hsl and hsl["top"] >= 0 and hsl["bottom"] <= vh and all(k in hsl_txt for k in ("판도 역전 감시 7/12", "날씨 뒤집기 7/9", "이번 주 1위 교체 2곳")),
         (hsl, hsl_txt),
     )
+    # ---- v3.4 모바일 WFI — 첫 뷰포트(칩·버튼 아래)에 바로 이어지고 세로 스택으로 전후 비교
+    page.locator("#wfi").scroll_into_view_if_needed()
+    page.wait_for_timeout(120)
+    wb_m = box(page, "#wfi")
+    check(
+        "v3.4 mobile: WFI 시뮬레이터 표시(8/9 · 모드 4버튼 · 전후 카드 2장 세로 스택 · 원문 링크 4개) · 가로 넘침 0",
+        wb_m and page.inner_text("#wfiScore").strip() == "8/9" and page.locator("#wfiModes .wfi-mode").count() == 4
+        and page.locator("#wfiBefore").is_visible() and page.locator("#wfiAfter").is_visible()
+        and page.locator("#wfi a.wfi-origin[href^='https://www.genrank.com/']").count() == 4
+        and page.evaluate("() => document.documentElement.scrollWidth") == 390,
+        page.inner_text("#wfiScore"),
+    )
+    check("v3.4 mobile: WFI 모드 버튼 터치 44px↑", all(h >= 44 for h in page.eval_on_selector_all("#wfiModes .wfi-mode", "els => els.map(e => Math.round(e.getBoundingClientRect().height))")))
+    page.locator("#planner").scroll_into_view_if_needed()
+    page.wait_for_timeout(120)
     page.screenshot(path=os.path.join(VERIFY, "v33_home_mobile_390.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v34_home_mobile_390.png"))
     page.screenshot(path=os.path.join(VERIFY, "v3_home_mobile_390.png"))
     page.screenshot(path=os.path.join(VERIFY, "v31_home_mobile_390.png"))
     page.screenshot(path=os.path.join(VERIFY, "v32_home_mobile_390.png"))
@@ -767,7 +829,7 @@ def run_mobile(browser):
 
     # 모바일: 조건 바꿔 코스 만들기
     page.tap('[data-date="tomorrow"]')
-    page.tap('[data-slot="fullday"]')
+    page.tap('#slotChips [data-slot="fullday"]')
     page.wait_for_timeout(100)
     st = pstate(page)
     exp = expected_view_from_state(st)
@@ -861,8 +923,8 @@ def run_weather_fail_and_matrix(browser):
             if not page.locator("#screen-title:not([hidden])").count():
                 page.click("#screen-course [data-act='planner-back']")
                 page.wait_for_selector("#screen-title:not([hidden])")
-            page.click(f'[data-comp="{comp}"]')
-            page.click(f'[data-slot="{slot}"]')
+            page.click(f'#compChips [data-comp="{comp}"]')
+            page.click(f'#slotChips [data-slot="{slot}"]')
             page.wait_for_timeout(50)
             page.click("#btnMakeCourse")
             page.wait_for_selector("#screen-course:not([hidden])")
@@ -885,8 +947,8 @@ def run_weather_fail_and_matrix(browser):
     # 다른 모드: 무더위(30°C) · 쾌적 야외(18°C) — 같은 슬라이더로
     page.click("#screen-course [data-act='planner-back']")
     page.wait_for_selector("#screen-title:not([hidden])")
-    page.click('[data-slot="halfday"]')
-    page.click('[data-comp="family"]')
+    page.click('#slotChips [data-slot="halfday"]')
+    page.click('#compChips [data-comp="family"]')
     set_temp(30)
     page.wait_for_timeout(80)
     check("fail: 30°C 직접 선택 → 무더위 모드", "무더위" in page.inner_text("#wcMode"), page.inner_text("#wcMode"))
@@ -1110,7 +1172,10 @@ def run_static_nojs(browser):
           mini.is_visible() and all(k in mini_txt for k in ("컴포즈커피", "196.17점", "맘스터치", "114.05점", "갯마을 차차차", "112.28점", "26.36점", "13.4%", "23.59점", "20.7%", "4.81점", "4.3%", "경합", "독주", "혼전", "지난주 2위 → 이번 주 1위", "측정 주 " + WEEK)),
           mini_txt[:200])
     mb = mini.bounding_box()
-    check("nojs: #dcMini 가 1280×720 첫 뷰포트 안(스크롤 없이 보임)", mb is not None and mb["y"] >= 0 and mb["y"] + mb["height"] <= 720, mb)
+    check("nojs: #dcMini 가 기본 코스 상단에 존재(정적 실브랜드 요약)", mb is not None and mb["height"] > 0)
+    # v3.4: JS 꺼짐 첫 화면(1280×720)에는 WFI 시뮬레이터가 시작된다
+    wb_n = page.evaluate("() => { const e = document.getElementById('wfi'); if (!e) return null; const b = e.getBoundingClientRect(); return {y: Math.round(b.top), h: Math.round(b.height)}; }")
+    check("nojs: #wfi 가 1280×720 첫 뷰포트 안에서 시작(스크롤 없이 보임)", wb_n is not None and wb_n["y"] >= 0 and wb_n["y"] < 720, wb_n)
     mini_src = page.eval_on_selector_all("#dcMini a.dc-mini-src", "els => els.map(e => e.getAttribute('href'))")
     check("nojs: #dcMini 3단계 GenRank 브랜드 원문 링크 = 스냅샷 URL", mini_src == [t["url"] for t in tops], mini_src)
     mini_steps = page.eval_on_selector_all("#dcMini a.dc-mini-link", "els => els.map(e => e.getAttribute('href'))")
@@ -1148,14 +1213,14 @@ def run_static_nojs(browser):
     faq_txt = page.inner_text("#faq")
     check(
         "v3.3 nojs: FAQ 6문 6답이 정적 HTML에 보임(판도 역전·날씨 민감도·JS 꺼짐·무료)",
-        page.locator("#faq .faq-item").count() == 6 and all(k in faq_txt for k in ("판도 역전 감시 지수", "날씨 민감도", "JavaScript", WEEK, "무료")),
+        page.locator("#faq .faq-item").count() == 7 and all(k in faq_txt for k in ("판도 역전 감시 지수", "날씨 민감도", "Weather-Flip Index", "JavaScript", WEEK, "무료")),
     )
     ld_ok = page.evaluate(
         """() => { const ld = [...document.querySelectorAll('script[type="application/ld+json"]')].map(s => JSON.parse(s.textContent));
              const app = ld.find(d => d['@type'] === 'WebApplication'); const faq = ld.find(d => d['@type'] === 'FAQPage');
-             return { app: !!app && app.author && app.author.name === '존킴(Johnkim)', faq: !!faq && Array.isArray(faq.mainEntity) && faq.mainEntity.length === 6 && faq.mainEntity.every(q => q['@type'] === 'Question' && q.acceptedAnswer && q.acceptedAnswer.text.length > 30) }; }"""
+             return { app: !!app && app.author && app.author.name === '존킴(Johnkim)', faq: !!faq && Array.isArray(faq.mainEntity) && faq.mainEntity.length === 7 && faq.mainEntity.every(q => q['@type'] === 'Question' && q.acceptedAnswer && q.acceptedAnswer.text.length > 30) }; }"""
     )
-    check("v3.3 nojs: JSON-LD WebApplication + FAQPage(6 Question/Answer) 모두 유효", ld_ok.get("app") and ld_ok.get("faq"), ld_ok)
+    check("v3.4 nojs: JSON-LD WebApplication + FAQPage(7 Question/Answer) 모두 유효", ld_ok.get("app") and ld_ok.get("faq"), ld_ok)
     contrast = page.evaluate(
         """() => {
       const parse = c => c.match(/[\d.]+/g).map(Number);
@@ -1166,10 +1231,31 @@ def run_static_nojs(browser):
       return res;
     }"""
     )
+    # ---- v3.4 WFI 정적 시뮬레이터 · 안정성 코드 지도 (JS 없이도 전부 읽힘)
+    wfi_txt_n = " ".join(page.inner_text("#wfi").split())
+    check(
+        "v3.4 nojs: JS 꺼짐 첫 화면에 WFI 시뮬레이터(8/9 · 88.9% · 실내→야외 7칸 · 평균 −11.5%p · 전후 카드)가 완성되어 보임",
+        "Weather-Flip Index" in wfi_txt_n and "8/9" in wfi_txt_n and "88.9%" in wfi_txt_n and "실내→야외 7칸" in wfi_txt_n and "−11.5%p" in wfi_txt_n
+        and "컴포즈커피 196.17점" in wfi_txt_n and "산세베리아 165.23점" in wfi_txt_n,
+        wfi_txt_n[:300],
+    )
+    check(
+        "v3.4 nojs: WFI 전후 카드 원문 링크 4개(https://www.genrank.com/…)+ 원문 주소 문자열",
+        page.locator("#wfi a.wfi-origin[href^='https://www.genrank.com/']").count() == 4 and "www.genrank.com/ko-kr/e/" in page.inner_text("#wfiBefore .wfi-links"),
+    )
+    res_txt = " ".join(page.inner_text("#resilience").split())
+    check(
+        "v3.4 nojs: #resilience 오류 대응 코드 지도(빈 결과·오프라인·HTTP·JSON·타임아웃·classifyWeatherError·파일·함수)가 정적으로 보임",
+        page.locator("#resilience .res-table tbody tr").count() >= 9
+        and all(k in res_txt for k in ("빈 결과", "오프라인 상태예요", "HTTP 500", "JSON 오류", "classifyWeatherError", "WEATHER_TIMEOUT_MS", "weatherStateHtml", "verify_resilience_v34")),
+        res_txt[:300],
+    )
+    check("v3.4 nojs: 서브내비에 '판도 역전 지수' 링크", "판도 역전 지수" in page.inner_text(".subnav"))
     check("v3.3 nojs: 판정 배지 3종 글자 대비 4.5:1 이상 — 어두운 히어로(#dcMini)와 밝은 한지(#rankings) 양쪽", all(v is not None and v >= 4.5 for v in contrast.values()), contrast)
     sw = page.evaluate("() => document.documentElement.scrollWidth")
     check("nojs: JS 꺼짐 1280에서 가로 스크롤 0", sw <= 1280, sw)
     page.screenshot(path=os.path.join(VERIFY, "v33_static_nojs_1280.png"))
+    page.screenshot(path=os.path.join(VERIFY, "v34_static_nojs_1280.png"))
     page.screenshot(path=os.path.join(VERIFY, "v32_static_nojs_1280.png"))
     page.locator("#dcSignal").scroll_into_view_if_needed()
     page.wait_for_timeout(150)
@@ -1207,7 +1293,7 @@ def run_static_checks():
 
     st_home, home = get("/index.html")
     title_m = re.search(r"<title>(.*?)</title>", home, re.S)
-    check("static: 홈 HTTP 200 · 고유 title(v3.3 · 날씨가 뒤집는 AI 추천 판도 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.3" in title_m.group(1) and "날씨가 뒤집는 AI 추천 판도" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
+    check("static: 홈 HTTP 200 · 고유 title(v3.4 · 날씨가 뒤집는 AI 추천 판도 · 오늘 날씨 × AI 추천 코스 플래너)", st_home == 200 and title_m and "v3.4" in title_m.group(1) and "날씨가 뒤집는 AI 추천 판도" in title_m.group(1) and "오늘 날씨 × AI 추천 코스 플래너" in title_m.group(1), title_m and title_m.group(1))
     desc_m = re.search(r'<meta name="description" content="(.*?)">', home, re.S)
     check("static: 홈 meta description에 판도 지수·정적 기본 코스·Open-Meteo·GenRank·.ics·공유 카드", desc_m and all(k in desc_m.group(1) for k in ("판도 지수", "서울 기준 기본 추천 코스", "Open-Meteo", "GenRank.com", ".ics", "공유 카드")), desc_m and desc_m.group(1)[:80])
     check("static: 홈 canonical·og:url·og:image 모두 github.io", 'rel="canonical" href="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:url" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/"' in home and 'property="og:image" content="https://startupinsight108-pixel.github.io/ondarmi-rank-battle/assets/og/og-cover.png"' in home)
@@ -1264,18 +1350,23 @@ def run_static_checks():
 
     # ---- v3.3 README 맨 위 35줄 · PROPOSAL · OG 동기화
     readme = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
+    readme_full = readme
     top35 = readme.splitlines()[:35]
     top35_txt = "\n".join(top35)
-    check("v3.3 docs: README 맨 위 35줄 안에 서비스 설명·정적 기본 코스·실행법·API 3경로·상태 처리 표·디자인 시스템 표",
-          all(k in top35_txt for k in ("v3.3", "정적 기본 코스", "python3 -m http.server", "GET /categories", "Open-Meteo", "상황", "실제 동작", "디자인 시스템", "팔레트", "서체")),
-          [k for k in ("v3.3", "정적 기본 코스", "python3 -m http.server", "GET /categories", "Open-Meteo", "상황", "실제 동작", "디자인 시스템", "팔레트", "서체") if k not in top35_txt])
+    check("v3.4 docs: README 맨 위 35줄 안에 서비스 설명·WFI·정적 기본 코스·오류 코드 지도 표·실행법·API 3경로·디자인 시스템 표",
+          all(k in top35_txt for k in ("v3.4", "Weather-Flip Index", "정적 기본 코스", "오류 처리 코드 지도", "상황", "실제 동작", "python3 -m http.server", "GET /categories", "Open-Meteo", "check_snapshot", "디자인 시스템", "팔레트", "서체")),
+          [k for k in ("v3.4", "Weather-Flip Index", "정적 기본 코스", "오류 처리 코드 지도", "상황", "실제 동작", "python3 -m http.server", "GET /categories", "Open-Meteo", "check_snapshot", "디자인 시스템", "팔레트", "서체") if k not in top35_txt])
     prop = open(os.path.join(ROOT, "docs", "PROPOSAL.md"), encoding="utf-8").read()
+    check("v3.4 docs: README에 v3.4 보완 4축 표(원문 링크·오류 코드 증거·WFI·모바일 스크린샷) 존재", all(k in readme_full for k in ("v3.3 심사평 49.4/80", "classifyWeatherError()", "Weather-Flip Index", "docs/screenshots/v34_home_mobile_390.jpg", "scripts/check_snapshot.py")))
+    check("v3.4 docs: docs/VERIFICATION_v34.md 존재·핵심 실측 포함", os.path.isfile(os.path.join(ROOT, "docs", "VERIFICATION_v34.md")) and all(k in open(os.path.join(ROOT, "docs", "VERIFICATION_v34.md"), encoding="utf-8").read() for k in ("verify_resilience_v34", "8/9", "classifyWeatherError")))
     check("v3.3 docs: PROPOSAL.md v3.3 동기화(정적 기본 코스·판도 지수·의사결정 엔진)", all(k in prop for k in ("v3.3", "정적 기본 코스", "판도 지수", "의사결정 엔진")))
     og = open(os.path.join(ROOT, "assets", "og", "og-cover.png"), "rb").read()
     check("v3.3 docs: og-cover.png 존재·1200x630 PNG", og[:8] == b"\x89PNG\r\n\x1a\n" and og[16:24] == (1200).to_bytes(4, "big") + (630).to_bytes(4, "big"))
     check("v3.3 docs: index.html 정적 기본 코스에 판도 지수·정적 HTML 기본 코스 문구", "정적 HTML 기본 코스" in home and "GenRank 판도 지수" in home)
+    check("v3.4 docs: index.html 정적 HTML에 WFI 시뮬레이터·안정성 코드 지도·FAQ 7문", all(k in home for k in ('id="wfi"', 'Weather-Flip Index', 'id="resilience"', 'classifyWeatherError', 'id="wfiBefore"', 'id="wfiAfter"')))
     check("v3.3 docs: index.html 정적 HTML에 판도 역전·날씨 민감도 보드·매트릭스·FAQ·FAQPage JSON-LD", all(k in home for k in ('id="dcSignal"', 'dc-matrix', "판도 역전 감시 지수", "날씨 민감도 매트릭스", 'id="faq"', '"FAQPage"', 'id="heroSignal"')))
     check("v3.3 docs: PROPOSAL.md v3.3 동기화(판도 역전·날씨 민감도·시그널 보드·FAQ)", all(k in prop for k in ("v3.3", "판도 역전", "날씨 민감도", "FAQ")))
+    check("v3.4 docs: PROPOSAL.md v3.4 동기화(WFI·오류 코드 지도·원문 주소 표시)", all(k in prop for k in ("v3.4", "Weather-Flip Index", "classifyWeatherError", "www.genrank.com/ko-kr/e/")))
     check("v3.3 docs: proposal.html v3.3 동기화", ("v3.3" in open(os.path.join(ROOT, "docs", "proposal.html"), encoding="utf-8").read()) and ("판도 역전" in open(os.path.join(ROOT, "docs", "proposal.html"), encoding="utf-8").read()))
 
 
@@ -1283,7 +1374,7 @@ def main():
     srv = start_server()
     from playwright.sync_api import sync_playwright
 
-    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.3"}
+    report = {"timestamp": time.strftime("%Y-%m-%d %H:%M:%S"), "base": BASE, "version": "v3.4"}
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
